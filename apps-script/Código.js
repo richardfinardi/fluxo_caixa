@@ -1,7 +1,7 @@
 // REDEPLOY V5.14.0 - token clasp renovado 2026-09-30
 // DEPLOY V5.14.0 - 2026-09-30
 // V5.15.0 - conciliação bancária N:N
-var VERSAO_SISTEMA = "6.0.2";
+var VERSAO_SISTEMA = "6.0.3";
 var ESTRUTURA_CACHE_EXECUCAO_ = false;
 var COL_LANC_ID = 8;
 var COL_LANC_ORIGEM = 9;
@@ -1111,14 +1111,13 @@ function carregarRegrasClientesRapido_() {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("RegrasClientes");
   var out = [];
   if (!sh || sh.getLastRow() <= 1) return out;
-  var dados = sh.getRange(2, 1, sh.getLastRow() - 1, 10).getValues();
+  var dados = sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues();
   dados.forEach(function(r) {
     if (!r[0]) return;
     out.push({
       cliente: r[0], valorVisita: Number(r[1]), condicaoNome: r[2], novoValor: r[3] ? Number(r[3]) : "",
       dataVigor: r[4] ? isoData_(r[4]) : "", porHora: r[5] ? String(r[5]).toUpperCase().trim() === "SIM" : false,
-      condicaoFutura: String(r[7] || "").trim(), inicioCondicaoFutura: r[8] ? isoData_(r[8]) : "",
-      inicioSemVisitas: r[9] ? isoData_(r[9]) : ""
+      condicaoFutura: String(r[7] || "").trim(), inicioCondicaoFutura: r[8] ? isoData_(r[8]) : ""
     });
   });
   return out;
@@ -1165,8 +1164,7 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       regrasPorNome[key] = {
         nome: r.cliente, valorVisita: r.valorVisita, condicaoAtual: r.condicaoNome,
         condicaoFutura: r.condicaoFutura || "", inicioFuturo: r.inicioCondicaoFutura || "",
-        novoValor: r.novoValor, inicioValor: r.dataVigor || "", porHora: r.porHora,
-        inicioSemVisitas: r.inicioSemVisitas || ""
+        novoValor: r.novoValor, inicioValor: r.dataVigor || "", porHora: r.porHora
       };
       aliases[key] = key;
       visitasPorCliente[key] = [];
@@ -1184,8 +1182,6 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       var cliente = aliases[chaveAlias], c = regrasPorNome[cliente];
       var dv = new Date(ev.getStartTime()), df = new Date(ev.getEndTime());
       var iso = isoData_(dv), unica = cliente + "|" + iso;
-      // Encerramento explicito de visitas, pela data do servico, nao do vencimento.
-      if (c.inicioSemVisitas && iso >= c.inicioSemVisitas) return;
       if (!c.porHora && visitados[unica]) return;
       if (!c.porHora) visitados[unica] = true;
       var horas = (df.getTime() - dv.getTime()) / 3600000;
@@ -1213,10 +1209,10 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       }
       return "";
     }
-    function periodosLinha(row, cliente) {
+    function periodosLinha(row, cliente, datasExatas) {
       var desc = String(row[1] || ""), encontrados = {}, out = [];
       var mensal = desc.match(/\b(?:de|do)\s+(\d{1,2})\/(\d{4})\b/i);
-      if (mensal && /visita/i.test(desc)) {
+      if (!datasExatas && mensal && /visita/i.test(desc)) {
         var mm = String(Number(mensal[1])).padStart(2,"0");
         encontrados[cliente+"|"+mensal[2]+"-"+mm] = true;
       }
@@ -1225,7 +1221,7 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       // congelando TODOS os projetados antigos quando um mes ja estava faturado.
       var inicioRef = desc.search(/\bRef\./i);
       var apenasReferencias = inicioRef >= 0 ? desc.substring(inicioRef) : "";
-      var refs = apenasReferencias.match(/\b\d{1,2}\/\d{1,2}(?!\d)/g) || [];
+      var refs = apenasReferencias.match(/\b\d{1,2}\/\d{1,2}(?![\d/])/g) || [];
       refs.forEach(function(ref) {
         var p = ref.split("/"), dia = Number(p[0]), mes = Number(p[1]);
         var possibilidades = (visitasPorCliente[cliente] || []).filter(function(v) {
@@ -1237,7 +1233,7 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
           possibilidades.sort(function(a,b) {
             return Math.abs(a.data.getTime()-dtVenc)-Math.abs(b.data.getTime()-dtVenc);
           });
-          encontrados[cliente+"|"+possibilidades[0].iso.substring(0,7)] = true;
+          encontrados[cliente+"|"+(datasExatas ? possibilidades[0].iso : possibilidades[0].iso.substring(0,7))] = true;
         } else {
           // Um titulo ja faturado pode se referir a visita removida do Calendar:
           // infere o ano pela proximidade do vencimento e continua protegendo o mes.
@@ -1248,12 +1244,13 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
             return Math.abs(a.getTime()-dtVenc)-Math.abs(b.getTime()-dtVenc);
           });
           if (candidatas.length) {
-            encontrados[cliente+"|"+isoData_(candidatas[0]).substring(0,7)] = true;
+            var isoRef = isoData_(candidatas[0]);
+            encontrados[cliente+"|"+(datasExatas ? isoRef : isoRef.substring(0,7))] = true;
           }
         }
       });
       var antiga = String(row[9] || "").match(/^CAL\|M\|.+_(20\d{2})_(\d{1,2})(?:\||$)/);
-      if (antiga) encontrados[cliente+"|"+antiga[1]+"-"+String(Number(antiga[2])+1).padStart(2,"0")] = true;
+      if (!datasExatas && antiga) encontrados[cliente+"|"+antiga[1]+"-"+String(Number(antiga[2])+1).padStart(2,"0")] = true;
       Object.keys(encontrados).forEach(function(k) { out.push(k); });
       return out;
     }
@@ -1277,6 +1274,32 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       return possiveis[possiveis.length-1];
     }
 
+    // Preserva os titulos confirmados. Em meses futuros, um titulo normal
+    // protege somente as visitas que ele ja cobre, nao todas as visitas do mes.
+    // Parcelas mensais e referencias ambiguas continuam com protecao integral.
+    var congelados = {}, visitasProtegidas = {}, protegidos = 0;
+    entrada.slice(1).forEach(function(row) {
+      var cliente = clienteDaLinha(row);
+      if (!cliente) return;
+      var status = normalizarChave_(row[5]), override = String(row[11]||"").trim();
+      var dataAtual = isoData_(row[0]), calculada = row[10] ? isoData_(row[10]) : "";
+      var editado = !!override || !!(calculada && dataAtual !== calculada);
+      var bancario = !!row[15] || !!row[16] || !!row[13];
+      if (status === "projetado" && !editado && !bancario) return;
+      var periodos = periodosLinha(row,cliente);
+      var datas = periodosLinha(row,cliente,true);
+      var parcela = /^CAL\|M\|/.test(String(row[9]||"")) || /\bParcela\s+\d+\//i.test(String(row[1]||""));
+      var futuro = periodos.length && periodos.every(function(p) {
+        return p.substring(p.indexOf("|")+1) > hojeIsoStr.substring(0,7);
+      });
+      if (!parcela && futuro && datas.length && !regrasPorNome[cliente].porHora) {
+        datas.forEach(function(d) {visitasProtegidas[d] = true;});
+      } else {
+        periodos.forEach(function(p) {congelados[p] = true;});
+      }
+      protegidos++;
+    });
+
     var consolidado = {}, parcelas = {}, parcelasPorMes = {};
     function adicionarConsolidado(chave, v, valor, venc, cond, porHora) {
       if (!consolidado[chave]) consolidado[chave] = {
@@ -1295,6 +1318,12 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       if (c.novoValor && c.inicioValor && v.iso >= c.inicioValor) valor = c.novoValor;
       if (c.porHora) valor *= v.horas;
       var dias = String(cond.diaPagamento || "").trim();
+      // Se uma visita ja pertence a titulo protegido, nao a cobre novamente.
+      if (visitasProtegidas[v.cliente+"|"+v.iso]) {
+        // Na mudanca para parcelas, manter protecao do mes evita dupla cobranca.
+        if (dias.indexOf(",") !== -1) congelados[v.cliente+"|"+v.iso.substring(0,7)] = true;
+        return;
+      }
       if (dias.indexOf(",") !== -1) {
         if (normalizarChave_(cond.modoPagamento) === "antecipado") throw new Error("Pagamento antecipado nao aceita multiplos dias: " + cond.nome);
         var numeros = dias.split(",").map(function(d) {return Number(d.trim());});
@@ -1362,22 +1391,6 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       }
     });
 
-    // Congela o mes inteiro se algum titulo do mes foi faturado, liquidado,
-    // conciliado ou alterado manualmente. Impede dupla cobranca ao mudar 2x -> 1x.
-    var congelados = {}, protegidos = 0;
-    entrada.slice(1).forEach(function(row) {
-      var cliente = clienteDaLinha(row);
-      if (!cliente) return;
-      var status = normalizarChave_(row[5]), override = String(row[11]||"").trim();
-      var dataAtual = isoData_(row[0]), calculada = row[10] ? isoData_(row[10]) : "";
-      var editado = !!override || !!(calculada && dataAtual !== calculada);
-      var bancario = !!row[15] || !!row[16] || !!row[13];
-      if (status !== "projetado" || editado || bancario) {
-        periodosLinha(row,cliente).forEach(function(p) {congelados[p] = true;});
-        protegidos++;
-      }
-    });
-
     var finais = [cabecalho], usados = {}, novos = 0, atualizados = 0, removidos = 0, pendentes = 0, preservados = 0;
     entrada.slice(1).forEach(function(raw) {
       var row = raw.slice(0,largura);
@@ -1391,13 +1404,6 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       var protegido = status !== "projetado" || !!override || !!row[15] || !!row[16] || !!row[13] ||
         !!(calculada && dataAtual !== calculada);
       var congelado = periodos.some(function(p) {return !!congelados[p];});
-      // Um mes integralmente posterior ao encerramento nao deve manter previsoes
-      // orfas apenas porque outro titulo daquele mes ja foi faturado.
-      var corte = regrasPorNome[cliente].inicioSemVisitas;
-      var aposCorte = corte && periodos.length && periodos.every(function(p) {
-        return p.substring(p.indexOf("|")+1)+"-01" >= corte;
-      });
-      if (!protegido && aposCorte && dataAtual > hojeIsoStr) { removidos++; return; }
       if (protegido || congelado) {
         finais.push(row); preservados++;
         return;
