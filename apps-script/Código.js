@@ -1111,13 +1111,14 @@ function carregarRegrasClientesRapido_() {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("RegrasClientes");
   var out = [];
   if (!sh || sh.getLastRow() <= 1) return out;
-  var dados = sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues();
+  var dados = sh.getRange(2, 1, sh.getLastRow() - 1, 10).getValues();
   dados.forEach(function(r) {
     if (!r[0]) return;
     out.push({
       cliente: r[0], valorVisita: Number(r[1]), condicaoNome: r[2], novoValor: r[3] ? Number(r[3]) : "",
       dataVigor: r[4] ? isoData_(r[4]) : "", porHora: r[5] ? String(r[5]).toUpperCase().trim() === "SIM" : false,
-      condicaoFutura: String(r[7] || "").trim(), inicioCondicaoFutura: r[8] ? isoData_(r[8]) : ""
+      condicaoFutura: String(r[7] || "").trim(), inicioCondicaoFutura: r[8] ? isoData_(r[8]) : "",
+      inicioSemVisitas: r[9] ? isoData_(r[9]) : ""
     });
   });
   return out;
@@ -1164,7 +1165,8 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       regrasPorNome[key] = {
         nome: r.cliente, valorVisita: r.valorVisita, condicaoAtual: r.condicaoNome,
         condicaoFutura: r.condicaoFutura || "", inicioFuturo: r.inicioCondicaoFutura || "",
-        novoValor: r.novoValor, inicioValor: r.dataVigor || "", porHora: r.porHora
+        novoValor: r.novoValor, inicioValor: r.dataVigor || "", porHora: r.porHora,
+        inicioSemVisitas: r.inicioSemVisitas || ""
       };
       aliases[key] = key;
       visitasPorCliente[key] = [];
@@ -1182,6 +1184,8 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       var cliente = aliases[chaveAlias], c = regrasPorNome[cliente];
       var dv = new Date(ev.getStartTime()), df = new Date(ev.getEndTime());
       var iso = isoData_(dv), unica = cliente + "|" + iso;
+      // Encerramento explicito de visitas, pela data do servico, nao do vencimento.
+      if (c.inicioSemVisitas && iso >= c.inicioSemVisitas) return;
       if (!c.porHora && visitados[unica]) return;
       if (!c.porHora) visitados[unica] = true;
       var horas = (df.getTime() - dv.getTime()) / 3600000;
@@ -1387,6 +1391,13 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
       var protegido = status !== "projetado" || !!override || !!row[15] || !!row[16] || !!row[13] ||
         !!(calculada && dataAtual !== calculada);
       var congelado = periodos.some(function(p) {return !!congelados[p];});
+      // Um mes integralmente posterior ao encerramento nao deve manter previsoes
+      // orfas apenas porque outro titulo daquele mes ja foi faturado.
+      var corte = regrasPorNome[cliente].inicioSemVisitas;
+      var aposCorte = corte && periodos.length && periodos.every(function(p) {
+        return p.substring(p.indexOf("|")+1)+"-01" >= corte;
+      });
+      if (!protegido && aposCorte && dataAtual > hojeIsoStr) { removidos++; return; }
       if (protegido || congelado) {
         finais.push(row); preservados++;
         return;
