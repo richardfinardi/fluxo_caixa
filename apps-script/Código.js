@@ -1,7 +1,7 @@
 // REDEPLOY V5.14.0 - token clasp renovado 2026-09-30
 // DEPLOY V5.14.0 - 2026-09-30
 // V5.15.0 - conciliação bancária N:N
-var VERSAO_SISTEMA = "6.0.3";
+var VERSAO_SISTEMA = "6.0.4";
 var ESTRUTURA_CACHE_EXECUCAO_ = false;
 var COL_LANC_ID = 8;
 var COL_LANC_ORIGEM = 9;
@@ -52,6 +52,8 @@ function doPost(e) {
       importarTudoPluggyV513: true,
       importarCartaoCreditoV513: true,
       obterCartaoCreditoV513: true,
+      obterPrevisoesCartaoV604: true,
+      conciliarCompraCartaoV604: true,
       calibrarSaldoPluggyV513: true,
       atualizarPluggyAgoraV512: true,
       obterConciliacaoBancoV59: true,
@@ -78,7 +80,7 @@ function doPost(e) {
     if (!permitidas[nomeFuncao]) throw new Error("Função não permitida: " + nomeFuncao);
     if (typeof this[nomeFuncao] !== "function") throw new Error("Função não encontrada: " + nomeFuncao);
 
-    var somenteLeitura = nomeFuncao === "obterDadosIniciais" || nomeFuncao === "enviarAlertasFaturamentoSite" || nomeFuncao === "obterConciliacaoBancoV59" || nomeFuncao === "obterLancamentosDisponiveisConciliacaoV601" || nomeFuncao === "obterCartaoCreditoV513" || nomeFuncao === "obterConfigPushV511" || nomeFuncao === "obterRelatoriosHoras" || nomeFuncao === "gerarPdfRelatorioHoras";
+    var somenteLeitura = nomeFuncao === "obterDadosIniciais" || nomeFuncao === "enviarAlertasFaturamentoSite" || nomeFuncao === "obterConciliacaoBancoV59" || nomeFuncao === "obterLancamentosDisponiveisConciliacaoV601" || nomeFuncao === "obterCartaoCreditoV513" || nomeFuncao === "obterPrevisoesCartaoV604" || nomeFuncao === "obterConfigPushV511" || nomeFuncao === "obterRelatoriosHoras" || nomeFuncao === "gerarPdfRelatorioHoras";
     if (!somenteLeitura) {
       lock = LockService.getScriptLock();
       lock.waitLock(30000);
@@ -2711,6 +2713,8 @@ function obterCartaoCreditoV513() {
 
   var cartoes = lerCartoesV513_();
   var movimentos = lerMovimentosCartaoV513_();
+  var mapaCartao = mapaConciliacaoCartaoV604_();
+  movimentos.forEach(function(m) { m.conciliacao = mapaCartao[m.idPluggy] || null; m.podeConciliar = compraConciliavelCartaoV604_(m) && !m.conciliacao; });
   var hoje = hojeIso_();
   var d30 = new Date();
   d30.setDate(d30.getDate() - 30);
@@ -3140,6 +3144,7 @@ function pontuarLancamentoConciliacaoV59_(mov, lanc, alvoDescricao) {
   var perc = valorLanc > 0 ? diff / valorLanc : 1;
   var dias = diferencaDiasConciliacaoV59_(mov.data, lanc.data);
   var statusNorm = normalizarTextoConciliacao_(lanc.status);
+  if (statusNorm === "PAGO NO CARTAO") return null;
   var consolidado = statusNorm === "CONSOLIDADO";
   var lancFuturo = String(lanc.data || "") > String(mov.data || "");
   var sinalDescricao = false;
@@ -3487,6 +3492,7 @@ function conciliarGrupoBancoV515(dados) {
       throw new Error("Há lançamento do fluxo com tipo incompatível com o grupo bancário.");
     }
 
+    if (normalizarTextoConciliacao_(linha[5]) === "PAGO NO CARTAO") throw new Error("Despesa ja paga no cartao; concilie a fatura, nao a compra.");
     if (String(linha[15] || "").trim()) {
       throw new Error("O lançamento " + idLancamento + " já possui vínculo bancário.");
     }

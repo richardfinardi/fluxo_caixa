@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Finanças V6.0.2">
+  <meta name="apple-mobile-web-app-title" content="Finanças V6.0.4">
   
   <link rel="manifest" href="./manifest.json">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
@@ -332,7 +332,7 @@
 @media(max-width:767px){.conciliacao-grupo-resumo-v515{grid-template-columns:1fr}.conciliacao-grupo-lista-v515{max-height:34vh}}
 
 
-/* FLUXO DE CAIXA: calendário mensal. Preserva cores e cálculos da V6.0.2. */
+/* FLUXO DE CAIXA: calendário mensal. Preserva cores e cálculos da V6.0.4. */
 .fluxo-cal-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0 9px}
 .fluxo-cal-navegacao{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 .fluxo-cal-navegacao button{min-height:34px;min-width:36px;border:1px solid #d8dee6;border-radius:8px;background:#fff;color:#243449;font-weight:800}
@@ -388,13 +388,13 @@
 }
 
 </style>
-  <link rel="stylesheet" href="./v6.css?v=6.0.2-calendario-tema2">
+  <link rel="stylesheet" href="./v6.css?v=6.0.4-calendario-tema2">
 </head>
 <body>
 
   <nav class="navbar navbar-dark p-2">
     <div class="container-fluid d-flex justify-content-between align-items-center">
-      <span class="navbar-brand mb-0 h6">FLUXO DE CAIXA V6.0.2</span>
+      <span class="navbar-brand mb-0 h6">FLUXO DE CAIXA V6.0.4</span>
       <span class="badge bg-success" style="font-size: 11px;" id="status-conexao">🟢 Conectado</span>
     </div>
   </nav>
@@ -1095,6 +1095,8 @@
       <button class="btn btn-sm btn-dark cartao-filtro-v513" data-filtro="TODOS" onclick="filtrarCartaoV513('TODOS',this)">Todos</button>
       <button class="btn btn-sm btn-outline-dark cartao-filtro-v513" data-filtro="COMPRAS" onclick="filtrarCartaoV513('COMPRAS',this)">Compras</button>
       <button class="btn btn-sm btn-outline-dark cartao-filtro-v513" data-filtro="PAGAMENTOS" onclick="filtrarCartaoV513('PAGAMENTOS',this)">Pagamentos</button>
+      <button class="btn btn-sm btn-outline-dark cartao-filtro-v513" data-filtro="A_CONCILIAR" onclick="filtrarCartaoV513('A_CONCILIAR',this)">A conciliar</button>
+      <button class="btn btn-sm btn-outline-dark cartao-filtro-v513" data-filtro="CONCILIADAS" onclick="filtrarCartaoV513('CONCILIADAS',this)">Conciliadas</button>
     </div>
 
     <div id="cartaoListaV513" class="cartao-lista-v513"></div>
@@ -1127,7 +1129,7 @@
     </div>
 
     <div class="alert alert-info py-2 px-3 mt-3 mb-2" style="font-size:11px;">
-      ✅ <b>Modo ativo V6.0.2:</b> conciliação 1:1 ou múltipla N:N. Nenhuma ação é automática.
+      ✅ <b>Modo ativo V6.0.4:</b> conciliação 1:1 ou múltipla N:N. Nenhuma ação é automática.
     </div>
 
     <div id="pluggySyncV5103" class="pluggy-sync-v5103">
@@ -1333,7 +1335,7 @@
               else payload.args = argumentos;
 
               // V5.8: em gravações, o backend já devolve o estado atualizado na mesma resposta.
-              payload.retornarDados = funcaoBackend !== 'obterDadosIniciais' && funcaoBackend !== 'enviarAlertasFaturamentoSite' && funcaoBackend !== 'obterConciliacaoBancoV59' && funcaoBackend !== 'obterCartaoCreditoV513' && funcaoBackend !== 'importarCartaoCreditoV513' && funcaoBackend !== 'importarTudoPluggyV513' && funcaoBackend !== 'calibrarSaldoPluggyV513' && funcaoBackend !== 'registrarSubscriptionV5112';
+              payload.retornarDados = funcaoBackend !== 'obterDadosIniciais' && funcaoBackend !== 'enviarAlertasFaturamentoSite' && funcaoBackend !== 'obterConciliacaoBancoV59' && funcaoBackend !== 'obterCartaoCreditoV513' && funcaoBackend !== 'obterPrevisoesCartaoV604' && funcaoBackend !== 'importarCartaoCreditoV513' && funcaoBackend !== 'importarTudoPluggyV513' && funcaoBackend !== 'calibrarSaldoPluggyV513' && funcaoBackend !== 'registrarSubscriptionV5112';
 
               const resposta = await fetch(GOOGLE_API_URL, {
                 method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload)
@@ -1383,6 +1385,8 @@
           importarTudoPluggyV513: function() { return this.executarGenerico('importarTudoPluggyV513'); },
           importarCartaoCreditoV513: function() { return this.executarGenerico('importarCartaoCreditoV513'); },
           obterCartaoCreditoV513: function() { return this.executarGenerico('obterCartaoCreditoV513'); },
+          obterPrevisoesCartaoV604: function() { return this.executarGenerico('obterPrevisoesCartaoV604'); },
+          conciliarCompraCartaoV604: function(dados) { return this.executarGenerico('conciliarCompraCartaoV604', dados); },
           calibrarSaldoPluggyV513: function() { return this.executarGenerico('calibrarSaldoPluggyV513'); },
           obterConciliacaoBancoV59: function() { return this.executarGenerico('obterConciliacaoBancoV59'); },
            obterLancamentosDisponiveisConciliacaoV601: function() { return this.executarGenerico('obterLancamentosDisponiveisConciliacaoV601'); },
@@ -1488,7 +1492,7 @@
       document.getElementById('simData').value = hojeStr;
 
       atualizarLabelBarraMesDash();
-      // V6.0.2: abertura imediata, sem bloqueio biometrico nem trava ao retomar.
+      // V6.0.4: abertura imediata, sem bloqueio biometrico nem trava ao retomar.
       if (typeof v6CarregarComCache === 'function') v6CarregarComCache();
       else recarregarDadosGlobais();
     });
@@ -1502,7 +1506,7 @@
       if (dadosPlanilha.versao) {
         var marca = document.querySelector('.navbar-brand');
         if (marca) {
-          var front = '6.0.2';
+          var front = '6.0.4';
           var back = String(dadosPlanilha.versao || '');
           var parseV = function(v) { return String(v).split('.').map(function(x){ return Number(x) || 0; }); };
           var maiorOuIgual = function(a,b) {
@@ -4212,6 +4216,8 @@ function renderizarCartaoV513() {
     var pagamento = tipo === 'CREDIT' || (tipo !== 'DEBIT' && Number(m.valor || 0) < 0);
     if (cartaoV513.filtro === 'COMPRAS') return compra;
     if (cartaoV513.filtro === 'PAGAMENTOS') return pagamento;
+    if (cartaoV513.filtro === 'A_CONCILIAR') return m.podeConciliar === true;
+    if (cartaoV513.filtro === 'CONCILIADAS') return !!m.conciliacao;
     return true;
   }).slice(0,80);
 
@@ -4241,13 +4247,96 @@ function renderizarCartaoV513() {
             escapeHtmlBancoV59_(m.categoriaPluggy || 'Sem categoria') +
             pendente +
           '</div>' +
+          (m.conciliacao ? '<div class="text-success small">Conciliada: ' + escapeHtmlBancoV59_(m.conciliacao.descricao || '') + '</div>' : '') +
         '</div>' +
         '<div class="cartao-mov-valor-v513 ' + (compra ? 'text-danger' : 'text-success') + '">' +
           (compra ? '-' : '+') + moedaBancoV59_(Math.abs(Number(m.valor || 0))) +
+          (m.podeConciliar ? '<div><button type="button" class="btn btn-sm btn-outline-primary mt-1" data-cartao-compra="' + escapeHtmlBancoV59_(m.idPluggy) + '" onclick="abrirConciliacaoCartaoV604(this.dataset.cartaoCompra)">Conciliar</button></div>' : '') +
         '</div>' +
       '</div>' +
     '</div>';
   }).join('');
+}
+
+
+var conciliacaoCartaoV604 = {mov:null,lista:[],modal:null};
+function abrirConciliacaoCartaoV604(id) {
+  var m = (cartaoV513.dados && cartaoV513.dados.movimentos || []).find(function(x){return x.idPluggy === id;});
+  if (!m || !m.podeConciliar) return;
+  var el = document.getElementById('modalConciliacaoCartaoV604');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'modalConciliacaoCartaoV604';
+    el.className = 'modal fade';
+    el.tabIndex = -1;
+    el.innerHTML = '<div class="modal-dialog modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Conciliar compra do cartão</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div><div class="modal-body"><div id="cc604Compra" class="fw-bold mb-2"></div><p class="small">Selecione a despesa prevista. A saída do caixa ocorrerá apenas no pagamento da fatura. Em compras parceladas, vincule somente a previsão desta parcela.</p><input id="cc604Busca" class="form-control mb-2" placeholder="Buscar descrição, categoria, data ou valor"><select id="cc604Lista" class="form-select" size="8" aria-label="Previsões disponíveis"></select><div id="cc604Diff" class="small mt-2"></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button><button id="cc604Confirmar" class="btn btn-primary" type="button" disabled>Conciliar</button></div></div></div>';
+    document.body.appendChild(el);
+    conciliacaoCartaoV604.modal = new bootstrap.Modal(el);
+    document.getElementById('cc604Busca').addEventListener('input',renderPrevisoesCartaoV604);
+    document.getElementById('cc604Lista').addEventListener('change',atualizarDiferencaCartaoV604);
+    document.getElementById('cc604Confirmar').addEventListener('click',confirmarConciliacaoCartaoV604);
+  }
+  conciliacaoCartaoV604.mov = m;
+  conciliacaoCartaoV604.lista = [];
+  document.getElementById('cc604Compra').textContent = (m.descricao || m.descricaoOriginal) + ' • ' + moedaBancoV59_(Math.abs(Number(m.valor))) + ' • ' + formatarDataCartaoV513_(m.data);
+  document.getElementById('cc604Busca').value = '';
+  document.getElementById('cc604Lista').innerHTML = '<option disabled>Carregando previsões...</option>';
+  document.getElementById('cc604Diff').textContent = '';
+  document.getElementById('cc604Confirmar').disabled = true;
+  conciliacaoCartaoV604.modal.show();
+  google.script.run.withSuccessHandler(function(lista){
+    if (conciliacaoCartaoV604.mov !== m) return;
+    conciliacaoCartaoV604.lista = Array.isArray(lista) ? lista : [];
+    renderPrevisoesCartaoV604();
+  }).withFailureHandler(function(err){if (conciliacaoCartaoV604.mov === m) document.getElementById('cc604Diff').textContent = 'Erro: ' + err;}).obterPrevisoesCartaoV604();
+}
+function renderPrevisoesCartaoV604() {
+  var m = conciliacaoCartaoV604.mov;
+  var busca = document.getElementById('cc604Busca').value.toLowerCase().trim();
+  var sel = document.getElementById('cc604Lista');
+  var antigo = sel.value;
+  var valor = Math.abs(Number(m.valor));
+  var lista = conciliacaoCartaoV604.lista.filter(function(l){
+    return [l.descricao,l.categoria,l.data,formatarDataCartaoV513_(l.data),moedaBancoV59_(l.valor)].join(' ').toLowerCase().indexOf(busca) !== -1;
+  }).sort(function(a,b){
+    return Math.abs(a.valor-valor)-Math.abs(b.valor-valor) || Math.abs(Date.parse(a.data)-Date.parse(m.data))-Math.abs(Date.parse(b.data)-Date.parse(m.data));
+  });
+  sel.replaceChildren();
+  lista.forEach(function(l){
+    var o = document.createElement('option'); o.value = String(l.id);
+    o.textContent = formatarDataCartaoV513_(l.data) + ' • ' + moedaBancoV59_(l.valor) + ' • ' + l.descricao + ' (' + l.categoria + ')';
+    sel.appendChild(o);
+  });
+  sel.value = antigo;
+  if (!sel.value) sel.selectedIndex = -1;
+  atualizarDiferencaCartaoV604();
+}
+function atualizarDiferencaCartaoV604() {
+  var m = conciliacaoCartaoV604.mov;
+  var l = conciliacaoCartaoV604.lista.find(function(x){return String(x.id) === document.getElementById('cc604Lista').value;});
+  var box = document.getElementById('cc604Diff');
+  var btn = document.getElementById('cc604Confirmar');
+  var dif = l ? Math.round((Math.abs(Number(m.valor))-Number(l.valor))*100) : 0;
+  var parcelaIncompativel = l && Number(m.totalParcelas || 0) > 1 && dif !== 0;
+  box.textContent = !l ? 'Selecione uma previsão.' : parcelaIncompativel ? 'Selecione uma previsão com o valor exato desta parcela.' : dif ? 'Diferença: ' + moedaBancoV59_(dif/100) + '. O valor previsto será preservado no histórico.' : 'Valores correspondentes.';
+  btn.disabled = !l || !!parcelaIncompativel;
+}
+function confirmarConciliacaoCartaoV604() {
+  var m = conciliacaoCartaoV604.mov;
+  var l = conciliacaoCartaoV604.lista.find(function(x){return String(x.id) === document.getElementById('cc604Lista').value;});
+  if (!l) return;
+  var compra = Math.round(Math.abs(Number(m.valor))*100), previsto = Math.round(Number(l.valor)*100);
+  if (compra !== previsto && !window.confirm('Valores diferentes. Confirmar a conciliação mesmo assim?')) return;
+  var btn = document.getElementById('cc604Confirmar');
+  btn.disabled = true;
+  google.script.run.withSuccessHandler(function(msg){
+    conciliacaoCartaoV604.modal.hide();
+    exibirAvisoNaTela(msg || 'Compra conciliada.', 'success');
+    recarregarDadosGlobais(); carregarCartaoV513();
+  }).withFailureHandler(function(err){
+    document.getElementById('cc604Diff').textContent = 'Erro: ' + err;
+    btn.disabled = false;
+  }).conciliarCompraCartaoV604({idPluggy:m.idPluggy,idLancamento:l.id,valorCompraCentavos:compra,valorPrevistoCentavos:previsto,confirmarDiferenca:compra!==previsto});
 }
 
 function carregarCartaoV513() {
@@ -4505,7 +4594,7 @@ function abrirMeuPluggyV5122() {
       document.getElementById('cardMenorSaldoData').innerText = dataMenorSaldo === hojeStr ? 'Hoje / pendências atuais' : dataMenorSaldo.split('-').reverse().join('/');
       document.getElementById('cardMenorSaldoContainer').className = 'stat-card cockpit-card ' + obterClasseStatusCaixa(menorSaldo);
 
-      // Saldo, contas, cores e projeções seguem o mesmo motor da V6.0.2.
+      // Saldo, contas, cores e projeções seguem o mesmo motor da V6.0.4.
       // Apenas a apresentação muda de tabela/gráfico para calendário mensal.
       renderizarCalendarioFluxo(mapaDatas, mapaPendentes, hojeStr);
     }
@@ -4514,6 +4603,6 @@ function abrirMeuPluggyV5122() {
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
   <script src="./horas.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="./v6.js?v=6.0.2"></script>
+  <script src="./v6.js?v=6.0.4"></script>
 </body>
 </html>
