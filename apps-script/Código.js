@@ -1,7 +1,7 @@
 // REDEPLOY V5.14.0 - token clasp renovado 2026-09-30
 // DEPLOY V5.14.0 - 2026-09-30
 // V5.15.0 - conciliação bancária N:N
-var VERSAO_SISTEMA = "6.0.5";
+var VERSAO_SISTEMA = "6.0.6";
 var ESTRUTURA_CACHE_EXECUCAO_ = false;
 var COL_LANC_ID = 8;
 var COL_LANC_ORIGEM = 9;
@@ -188,6 +188,11 @@ function garantirEstruturaV58_() {
   garantirCabecalhos_(concBancoItens, ["IdConciliacao", "Origem", "IdOrigem", "ValorVinculado", "CriadoEm"]);
   garantirCabecalhos_(pagCartaoFluxo, ["IdLancamento", "DataPagamento", "AccountId", "Cartao", "Parcelas", "Valor", "CriadoEm"]);
 
+  // Coluna K exclusiva da modalidade. A coluna J legada permanece intocada.
+  if (regras.getMaxColumns() < 11) regras.insertColumnsAfter(regras.getMaxColumns(), 11 - regras.getMaxColumns());
+  var campoModo = regras.getRange(1, 11);
+  if (!campoModo.getValue()) campoModo.setValue("ModalidadeCobranca");
+  else if (String(campoModo.getValue()) !== "ModalidadeCobranca") throw new Error("Coluna K de RegrasClientes ocupada; migração de modalidade interrompida.");
   var props = PropertiesService.getScriptProperties();
   var versaoEstrutura = props.getProperty("FLUXO_CAIXA_ESTRUTURA");
   var precisaMigrar = versaoEstrutura !== "5.10";
@@ -393,7 +398,8 @@ function obterDadosIniciais() {
         condicaoNome: dataR[j][2],
         novoValor: dataR[j][3] ? Number(dataR[j][3]) : "",
         dataVigor: dataR[j][4] ? isoData_(dataR[j][4]) : "",
-        porHora: dataR[j][5] ? String(dataR[j][5]).toUpperCase().trim() === "SIM" : false,
+        porHora: modalidadeClienteV606_(dataR[j][10], dataR[j][5]) === "HORA",
+        modalidadeCobranca: modalidadeClienteV606_(dataR[j][10], dataR[j][5]),
         condicaoFutura: String(dataR[j][7] || "").trim(), inicioCondicaoFutura: dataR[j][8] ? isoData_(dataR[j][8]) : ""
       });
     }
@@ -535,17 +541,100 @@ function normalizarCondicaoFutura_(dados) {
 }
 
 
+
+function modalidadeClienteV606_(modo, porHora) {
+  var m = String(modo || "").trim().toUpperCase();
+  if (m === "FIXO_MENSAL" || m === "HORA" || m === "VISITA") return m;
+  return String(porHora || "").trim().toUpperCase() === "SIM" ? "HORA" : "VISITA";
+}
+
+function modalidadeEnviadaV606_(dados, anterior) {
+  if (Object.prototype.hasOwnProperty.call(dados, "modalidadeCobranca")) {
+    var m = String(dados.modalidadeCobranca || "").trim().toUpperCase();
+    if (["FIXO_MENSAL", "HORA", "VISITA"].indexOf(m) < 0) throw new Error("Modalidade de cobrança inválida.");
+    return m;
+  }
+  // Clientes/API legados não perdem a modalidade fixa ao editar outros campos.
+  if (anterior && modalidadeClienteV606_(anterior[10], anterior[5]) === "FIXO_MENSAL") return "FIXO_MENSAL";
+  return modalidadeClienteV606_("", Object.prototype.hasOwnProperty.call(dados, "porHora") ? dados.porHora : anterior && anterior[5]);
+}
+
+function validarTermoFixoV606_(condicoes, nome) {
+  var lista = condicoes.filter(function(c) {return normalizarChave_(c.nome) === normalizarChave_(nome);});
+  if (lista.length !== 1 || lista[0].periodo !== "Mensal" || normalizarChave_(lista[0].modoPagamento) !== "padrao") {
+    throw new Error("Valor fixo mensal exige um termo mensal padrão de faixa única: " + nome);
+  }
+  var c = lista[0], partes = String(c.diaPagamento || "").split(",");
+  var dias = partes.map(function(x) {return Number(x.trim());});
+  if (dias.some(function(d,i) {return !/^\d{1,2}$/.test(partes[i].trim()) || !Number.isInteger(d) || d < 1 || d > 31;}) ||
+      new Set(dias).size !== dias.length || !Number.isInteger(Number(c.mesDeslocamento))) {
+    throw new Error("Informe dias de pagamento distintos de 1 a 31 e deslocamento mensal inteiro: " + nome);
+  }
+  return { cond: c, dias: dias };
+}
+
+function validarClienteFixoV606_(dados, futuro, modo) {
+  if (modo !== "FIXO_MENSAL") return;
+  if (!Number.isFinite(Number(dados.valorVisita)) || Number(dados.valorVisita) <= 0 ||
+      (dados.novoValor && (!Number.isFinite(Number(dados.novoValor)) || Number(dados.novoValor) <= 0))) {
+    throw new Error("Informe um valor mensal positivo.");
+  }
+  var condicoes = carregarCondicoesRapido_();
+  validarTermoFixoV606_(condicoes, dados.condicaoNome);
+  if (futuro.nome) validarTermoFixoV606_(condicoes, futuro.nome);
+}
+
+// Uma cobrança por competência, condicionada à existência de pelo menos uma visita.
+// Primeiro evento do mês define vigência de preço/termo. O valor é dividido em centavos.
+function montarPlanoFixoMensalV606_(visitas, regra, condicoes) {
+  if (!visitas.length) return [];
+  var meses = {};
+  visitas.forEach(function(v) {
+    var mes = v.iso.substring(0,7);
+    if (!meses[mes]) meses[mes] = [];
+    meses[mes].push(v);
+  });
+  return Object.keys(meses).sort().map(function(mes) {
+    var lista = meses[mes].slice().sort(function(a,b) {return a.data-b.data;});
+    var v = lista[0], nome = regra.condicaoAtual;
+    if (regra.condicaoFutura && regra.inicioFuturo && v.iso >= regra.inicioFuturo) nome = regra.condicaoFutura;
+    var t = validarTermoFixoV606_(condicoes, nome);
+    var valor = regra.valorVisita;
+    if (regra.novoValor && regra.inicioValor && v.iso >= regra.inicioValor) valor = regra.novoValor;
+    if (!Number.isFinite(Number(valor)) || Number(valor) <= 0) throw new Error("Valor mensal inválido: " + regra.nome);
+    var centavos = Math.round(Number(valor)*100), n = t.dias.length;
+    var quociente = Math.floor(centavos/n), resto = centavos % n;
+    var ano = v.data.getFullYear(), m = v.data.getMonth();
+    var base = v.cliente+"_"+ano+"_"+m;
+    return {
+      periodo: v.cliente+"|"+mes, visitas: lista,
+      parcelas: t.dias.map(function(d,i) {
+        var mesVenc = new Date(ano,m+Number(t.cond.mesDeslocamento),1,12);
+        var dia = Math.min(d, new Date(mesVenc.getFullYear(),mesVenc.getMonth()+1,0).getDate());
+        var venc = ajustarFinaisDeSemanaEFeriados(new Date(mesVenc.getFullYear(),mesVenc.getMonth(),dia,12));
+        return {
+          venc: venc, valor: (quociente+(i<resto?1:0))/100,
+          chave: "CAL|M|"+base+"|"+(i+1)+"-"+n,
+          desc: "Faturamento: "+regra.nome+" - Parcela "+(i+1)+"/"+n+" (Ref. "+lista.length+" visita(s) de "+mes.substring(5)+"/"+mes.substring(0,4)+"; fixo mensal)"
+        };
+      })
+    };
+  });
+}
+
 function salvarRegra(dados) {
   garantirEstruturaV58_();
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("RegrasClientes");
   var futura = normalizarCondicaoFutura_(dados);
+  var modalidade = modalidadeEnviadaV606_(dados, null);
+  validarClienteFixoV606_(dados, futura, modalidade);
   var id = gerarIdNumerico_();
   var linha = [
     dados.cliente, Number(dados.valorVisita), dados.condicaoNome,
     dados.novoValor ? Number(dados.novoValor) : "",
     dados.dataVigor ? new Date(dados.dataVigor + "T12:00:00") : "",
-    String(dados.porHora||"NAO").toUpperCase()==="SIM"?"SIM":"NÃO",
-    id, futura.nome, futura.inicio
+    modalidade === "HORA" ? "SIM" : "NÃO",
+    id, futura.nome, futura.inicio, "", modalidade
   ];
   sh.appendRow(linha);
   try {
@@ -569,25 +658,27 @@ function atualizarClienteBackend(dados) {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("RegrasClientes");
   var linha = encontrarLinhaPorId_(sh,dados.id,7);
   if (linha <= 1) throw new Error("Cliente nao encontrado.");
-  var anterior = sh.getRange(linha,1,1,9).getValues()[0];
+  var anterior = sh.getRange(linha,1,1,11).getValues()[0];
   var enviouFuturo = Object.prototype.hasOwnProperty.call(dados,"condicaoFutura") ||
                      Object.prototype.hasOwnProperty.call(dados,"inicioCondicaoFutura");
   var futuro = enviouFuturo ? normalizarCondicaoFutura_(dados) :
     {nome:String(anterior[7]||""),inicio:anterior[8]?isoData_(anterior[8]):""};
+  var modalidade = modalidadeEnviadaV606_(dados, anterior);
+  validarClienteFixoV606_(dados, futuro, modalidade);
   var novo = [
     dados.cliente,Number(dados.valorVisita),dados.condicaoNome,
     dados.novoValor?Number(dados.novoValor):"",
     dados.dataVigor?new Date(dados.dataVigor+"T12:00:00"):"",
-    String(dados.porHora||"NAO").toUpperCase()==="SIM"?"SIM":"NÃO",
-    anterior[6],futuro.nome,futuro.inicio
+    modalidade === "HORA" ? "SIM" : "NÃO",
+    anterior[6],futuro.nome,futuro.inicio,anterior[9],modalidade
   ];
-  sh.getRange(linha,1,1,9).setValues([novo]);
+  sh.getRange(linha,1,1,11).setValues([novo]);
   try {
     var resumo = sincronizarCalendarBackendReal(dados.cliente,String(anterior[0]||""));
     registrarLog_("ATUALIZAR_CLIENTE",dados.id,dados.cliente+"; "+resumo);
     return "Cliente atualizado. "+resumo;
   } catch (erro) {
-    sh.getRange(linha,1,1,9).setValues([anterior]);
+    sh.getRange(linha,1,1,11).setValues([anterior]);
     registrarLog_("ERRO_ATUALIZAR_CLIENTE",dados.id,"Alteracao de cadastro revertida: "+erro.message);
     throw new Error("Alteracao desfeita; dados anteriores preservados. "+erro.message);
   }
@@ -1210,12 +1301,13 @@ function carregarRegrasClientesRapido_() {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("RegrasClientes");
   var out = [];
   if (!sh || sh.getLastRow() <= 1) return out;
-  var dados = sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues();
+  var dados = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues();
   dados.forEach(function(r) {
     if (!r[0]) return;
     out.push({
       cliente: r[0], valorVisita: Number(r[1]), condicaoNome: r[2], novoValor: r[3] ? Number(r[3]) : "",
-      dataVigor: r[4] ? isoData_(r[4]) : "", porHora: r[5] ? String(r[5]).toUpperCase().trim() === "SIM" : false,
+      dataVigor: r[4] ? isoData_(r[4]) : "", porHora: modalidadeClienteV606_(r[10], r[5]) === "HORA",
+      modalidadeCobranca: modalidadeClienteV606_(r[10], r[5]),
       condicaoFutura: String(r[7] || "").trim(), inicioCondicaoFutura: r[8] ? isoData_(r[8]) : ""
     });
   });
@@ -1263,7 +1355,7 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
       regrasPorNome[key] = {
         nome: r.cliente, valorVisita: r.valorVisita, condicaoAtual: r.condicaoNome,
         condicaoFutura: r.condicaoFutura || "", inicioFuturo: r.inicioCondicaoFutura || "",
-        novoValor: r.novoValor, inicioValor: r.dataVigor || "", porHora: r.porHora
+        novoValor: r.novoValor, inicioValor: r.dataVigor || "", porHora: r.porHora, modalidadeCobranca: r.modalidadeCobranca
       };
       aliases[key] = key;
       visitasPorCliente[key] = [];
@@ -1356,7 +1448,8 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
     // Ausencia total de eventos nao pode destruir previsoes por falha de calendario.
     if (visitas.length === 0) {
       var existentes = entrada.slice(1).some(function(r) {
-        return clienteDaLinha(r) && normalizarChave_(r[5]) === "projetado" && isoData_(r[0]) >= hojeIsoStr;
+        var cliente = clienteDaLinha(r);
+        return cliente && regrasPorNome[cliente].modalidadeCobranca !== "FIXO_MENSAL" && normalizarChave_(r[5]) === "projetado" && isoData_(r[0]) >= hojeIsoStr;
       });
       if (existentes) throw new Error("Nenhuma visita encontrada para os clientes envolvidos. Lancamentos preservados; confira o Calendar.");
     }
@@ -1376,6 +1469,18 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
     // Preserva os titulos confirmados. Em meses futuros, um titulo normal
     // protege somente as visitas que ele ja cobre, nao todas as visitas do mes.
     // Parcelas mensais e referencias ambiguas continuam com protecao integral.
+    var planosFixos = {}, chavesFixas = {}, chavesFixasProtegidas = {};
+    Object.keys(regrasPorNome).forEach(function(k) {
+      if (regrasPorNome[k].modalidadeCobranca !== "FIXO_MENSAL") return;
+      montarPlanoFixoMensalV606_(visitasPorCliente[k], regrasPorNome[k], condicoes).forEach(function(p) {
+        planosFixos[p.periodo] = p;
+        p.parcelas.forEach(function(parcela) {chavesFixas[parcela.chave] = true;});
+      });
+    });
+    function mesFixoCompleto(periodo) {
+      var mes = periodo.substring(periodo.lastIndexOf("|")+1);
+      return mes >= isoData_(inicio).substring(0,7) && mes < isoData_(fim).substring(0,7);
+    }
     var congelados = {}, visitasProtegidas = {}, protegidos = 0;
     entrada.slice(1).forEach(function(row) {
       var cliente = clienteDaLinha(row);
@@ -1388,6 +1493,17 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
       var periodos = periodosLinha(row,cliente);
       var datas = periodosLinha(row,cliente,true);
       var parcela = /^CAL\|M\|/.test(String(row[9]||"")) || /\bParcela\s+\d+\//i.test(String(row[1]||""));
+      if (regrasPorNome[cliente].modalidadeCobranca === "FIXO_MENSAL") {
+        var chaveProtegida = String(row[9] || "");
+        if (chavesFixas[chaveProtegida]) chavesFixasProtegidas[chaveProtegida] = true;
+        else periodos.forEach(function(p) {
+          // Com visitas, uma cobrança legada incompatível exige preservar o mês.
+          // Sem visitas em mês integralmente lido, somente o próprio título confirmado fica.
+          if (planosFixos[p] || !mesFixoCompleto(p)) congelados[p] = true;
+        });
+        protegidos++;
+        return;
+      }
       var futuro = periodos.length && periodos.every(function(p) {
         return p.substring(p.indexOf("|")+1) > hojeIsoStr.substring(0,7);
       });
@@ -1410,6 +1526,7 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
     }
     visitas.forEach(function(v) {
       var c = regrasPorNome[v.cliente];
+      if (c.modalidadeCobranca === "FIXO_MENSAL") return;
       var nome = c.condicaoAtual;
       if (c.condicaoFutura && c.inicioFuturo && v.iso >= c.inicioFuturo) nome = c.condicaoFutura;
       var cond = selecionarCondicao(nome, v.data);
@@ -1490,6 +1607,14 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
       }
     });
 
+    Object.keys(planosFixos).forEach(function(periodo) {
+      var plano = planosFixos[periodo];
+      plano.parcelas.forEach(function(p) {
+        // Parcelas já confirmadas mantêm seu ID, valor, vencimento e status.
+        if (!chavesFixasProtegidas[p.chave]) adicionar(p.venc, p.desc, p.valor, p.chave, plano.visitas);
+      });
+    });
+
     var finais = [cabecalho], usados = {}, novos = 0, atualizados = 0, removidos = 0, pendentes = 0, preservados = 0;
     entrada.slice(1).forEach(function(raw) {
       var row = raw.slice(0,largura);
@@ -1508,6 +1633,14 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
         return;
       }
       var chave = String(row[9]||"");
+      if (regrasPorNome[cliente].modalidadeCobranca === "FIXO_MENSAL") {
+        // Não mantém projeção sem visita no mês lido integralmente, nem duplica parcela confirmada.
+        if (chavesFixasProtegidas[chave] || (periodos.length && periodos.every(function(p) {return mesFixoCompleto(p) && !planosFixos[p];}))) {
+          removidos++; return;
+        }
+        // Uma leitura parcial do último mês não comprova ausência de visitas.
+        if (periodos.some(function(p) {return !mesFixoCompleto(p) && !planosFixos[p];})) {finais.push(row); preservados++; return;}
+      }
       var novo = chave && gerados[chave] ? chave : geradosPorDescricao[normalizarChave_(String(row[1]||"").replace(/^Faturamento:\s*/i,""))];
       if (novo && !usados[novo]) {
         var atualizar = gerados[novo].slice();
@@ -1521,7 +1654,7 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLido
       // Nunca apaga vencimento antigo sem referencia identificavel dentro do horizonte lido.
       var intervalo = periodos.some(function(p) {return p.substring(p.indexOf("|")+1)>=""+isoData_(inicio).substring(0,7) &&
         p.substring(p.indexOf("|")+1)<=isoData_(fim).substring(0,7);});
-      if (dataAtual <= hojeIsoStr && !periodos.some(function(p) {return mesComPlano[p];})) {
+      if (dataAtual <= hojeIsoStr && !periodos.some(function(p) {return mesComPlano[p] || planosFixos[p];})) {
         finais.push(row); pendentes++; return;
       }
       if (!periodos.length || !intervalo) {
