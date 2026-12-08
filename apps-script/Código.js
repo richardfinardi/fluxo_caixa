@@ -1,7 +1,7 @@
 // REDEPLOY V5.14.0 - token clasp renovado 2026-09-30
 // DEPLOY V5.14.0 - 2026-09-30
 // V5.15.0 - conciliação bancária N:N
-var VERSAO_SISTEMA = "6.0.4";
+var VERSAO_SISTEMA = "6.0.5";
 var ESTRUTURA_CACHE_EXECUCAO_ = false;
 var COL_LANC_ID = 8;
 var COL_LANC_ORIGEM = 9;
@@ -351,6 +351,8 @@ function sincronizarPrevisoesHorasPendentesV514_() {
 
 function obterDadosIniciais() {
   garantirEstruturaV58_();
+  // Não sincroniza durante o retorno de outra gravação já bloqueada.
+  if (!BLOQUEIO_CALENDAR_EXTERNAMENTE_) verificarCalendarAutomaticoV605_(false);
   sincronizarPrevisoesHorasPendentesV514_();
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheetLancamentos = ss.getSheetByName("Lancamentos");
@@ -425,7 +427,7 @@ function obterDadosIniciais() {
       });
     }
   }
-  return { versao: VERSAO_SISTEMA, lancamentos: lancamentos, regras: regras, categorias: categorias, condicoes: condicoes, recorrenciasConfig: recorrenciasConfig };
+  return { versao: VERSAO_SISTEMA, lancamentos: lancamentos, regras: regras, categorias: categorias, condicoes: condicoes, recorrenciasConfig: recorrenciasConfig, agendaSync: statusCalendarAutomaticoV605_() };
 }
 
 function hojeIso_() {
@@ -1109,6 +1111,101 @@ function sincronizarCalendarBackend() {
 }
 
 
+
+/** V6.0.5: Calendar é a fonte das visitas; o reconciliador existente continua
+ * sendo o único responsável pelas alterações financeiras e pelo backup. */
+function statusCalendarAutomaticoV605_() {
+  var p = PropertiesService.getScriptProperties();
+  return {
+    ultimaSync: p.getProperty("CAL605_ULTIMA_SYNC") || "",
+    erro: p.getProperty("CAL605_ERRO") || "",
+    gatilhosAtivos: p.getProperty("CAL605_GATILHOS_OK") === "SIM",
+    erroGatilhos: p.getProperty("CAL605_ERRO_GATILHOS") || ""
+  };
+}
+
+function instalarGatilhosCalendarV605_(calendar, props) {
+  // Revalida diariamente, sem recriar gatilhos já instalados nem tocar no Pluggy.
+  var hoje = isoData_(new Date());
+  if (props.getProperty("CAL605_GATILHOS_DIA") === hoje) return;
+  props.setProperty("CAL605_GATILHOS_DIA", hoje);
+  try {
+    var handler = "sincronizarCalendarAutomaticamenteV605";
+    var ts = ScriptApp.getProjectTriggers().filter(function(t) {
+      return t.getHandlerFunction() === handler;
+    });
+    if (!ts.some(function(t) { return t.getEventType() === ScriptApp.EventType.ON_EVENT_UPDATED; })) {
+      ScriptApp.newTrigger(handler).forUserCalendar(calendar.getId()).onEventUpdated().create();
+    }
+    if (!ts.some(function(t) { return t.getEventType() === ScriptApp.EventType.CLOCK; })) {
+      ScriptApp.newTrigger(handler).timeBased().everyMinutes(15).create();
+    }
+    props.setProperty("CAL605_GATILHOS_OK", "SIM");
+    props.deleteProperty("CAL605_ERRO_GATILHOS");
+  } catch (err) {
+    props.setProperty("CAL605_GATILHOS_OK", "NAO");
+    props.setProperty("CAL605_ERRO_GATILHOS", String(err));
+    registrarLog_("CALENDAR_GATILHOS_ERRO", "CALENDAR", String(err));
+  }
+}
+
+function sincronizarCalendarAutomaticamenteV605() {
+  verificarCalendarAutomaticoV605_(true);
+}
+
+function verificarCalendarAutomaticoV605_(forcar) {
+  var props = PropertiesService.getScriptProperties();
+  var agora = Date.now();
+  // Requisições da interface não consultam a agenda mais de uma vez a cada 15s.
+  // O evento do Google e o gatilho de contingência ignoram esse intervalo.
+  if (!forcar && agora - Number(props.getProperty("CAL605_ULTIMA_CHECAGEM") || 0) < 15000) return;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return; // próxima leitura/gatilho tenta novamente
+  var anterior = BLOQUEIO_CALENDAR_EXTERNAMENTE_;
+  BLOQUEIO_CALENDAR_EXTERNAMENTE_ = true;
+  try {
+    if (!forcar && Date.now() - Number(props.getProperty("CAL605_ULTIMA_CHECAGEM") || 0) < 15000) return;
+    props.setProperty("CAL605_ULTIMA_CHECAGEM", String(Date.now()));
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (!ss) {
+      var id = props.getProperty("CAL605_PLANILHA");
+      if (!id) throw new Error("Planilha do fluxo não identificada.");
+      ss = SpreadsheetApp.openById(id);
+      SpreadsheetApp.setActiveSpreadsheet(ss);
+    }
+    props.setProperty("CAL605_PLANILHA", ss.getId());
+    var calendar = CalendarApp.getDefaultCalendar();
+    instalarGatilhosCalendarV605_(calendar, props);
+    var hoje = new Date(); hoje.setHours(0,0,0,0);
+    var inicio = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+    var fim = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() + 210);
+    var eventos = calendar.getEvents(inicio, fim);
+    if (!eventos) throw new Error("Falha ao ler o Google Calendar.");
+    // Só dados usados pelo motor de visitas entram na assinatura.
+    // A ordenação torna a assinatura independente da ordem retornada pelo Google.
+    var assinatura = eventos.map(function(ev) {
+      return JSON.stringify([normalizarChave_(ev.getTitle()), ev.getStartTime().getTime(), ev.getEndTime().getTime()]);
+    }).sort();
+    var hash = Utilities.base64EncodeWebSafe(Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_256, JSON.stringify([isoData_(inicio), assinatura])));
+    if (hash === props.getProperty("CAL605_HASH") && !props.getProperty("CAL605_ERRO")) return;
+    sincronizarCalendarBackendReal(null, null, eventos);
+    // Só confirma a assinatura após a reconciliação terminar com sucesso.
+    props.setProperty("CAL605_HASH", hash);
+    props.setProperty("CAL605_ULTIMA_SYNC", new Date().toISOString());
+    props.deleteProperty("CAL605_ERRO");
+  } catch (err) {
+    var msg = String(err);
+    if (props.getProperty("CAL605_ERRO") !== msg) {
+      registrarLog_("CALENDAR_AUTO_ERRO", "CALENDAR", msg);
+    }
+    props.setProperty("CAL605_ERRO", msg);
+  } finally {
+    BLOQUEIO_CALENDAR_EXTERNAMENTE_ = anterior;
+    lock.releaseLock();
+  }
+}
+
 function carregarRegrasClientesRapido_() {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("RegrasClientes");
   var out = [];
@@ -1143,7 +1240,7 @@ function carregarCondicoesRapido_() {
  * conciliados ou com qualquer ajuste manual sao intocaveis.
  * clienteFiltro e nomeAnterior permitem revisao pontual da regra, sem afetar outros clientes.
  */
-function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
+function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior, eventosLidos) {
   garantirEstruturaV58_();
   var lock = BLOQUEIO_CALENDAR_EXTERNAMENTE_ ? null : LockService.getScriptLock();
   if (lock && !lock.tryLock(25000)) throw new Error("Outra sincronizacao esta em andamento. Tente novamente.");
@@ -1174,7 +1271,7 @@ function sincronizarCalendarBackendReal(clienteFiltro, nomeAnterior) {
     if (filtro && !regrasPorNome[filtro]) throw new Error("Cliente nao localizado ao sincronizar: " + clienteFiltro);
     if (filtro && nomeAnteriorKey && nomeAnteriorKey !== filtro) aliases[nomeAnteriorKey] = filtro;
 
-    var eventos = CalendarApp.getDefaultCalendar().getEvents(inicio, fim);
+    var eventos = eventosLidos || CalendarApp.getDefaultCalendar().getEvents(inicio, fim);
     if (!eventos) throw new Error("Falha ao ler o Google Calendar.");
     var aliasesOrdenados = Object.keys(aliases).sort(function(a, b) { return b.length - a.length; });
     eventos.forEach(function(ev) {
