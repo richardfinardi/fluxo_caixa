@@ -10,6 +10,7 @@
   var carregando = { global: false, banco: false, cartao: false };
   var viewMov = 'extrato';
   var tempo = 150000;
+  var tempoGlobal = 30000;
   var mediaEscuro = window.matchMedia('(prefers-color-scheme: dark)');
   var aberto = false;
 
@@ -104,7 +105,7 @@
   }
   function v6SincronizarGlobal(force) {
     if (!aberto || carregando.global || temEdicaoAtiva()) return;
-    if (!force && Date.now()-ultimaBusca.global < tempo) return;
+    if (!force && Date.now()-ultimaBusca.global < tempoGlobal) return;
     carregando.global = true;
     // A chamada mantém o handler original, que atualiza em memória e persiste no IndexedDB.
     return Promise.resolve(recarregarDadosGlobais(true)).finally(function () { carregando.global=false; });
@@ -358,6 +359,8 @@
     criarInterface();
     setInterval(function() {
       if(!document.hidden) v6SincronizarGlobal(false);
+    },30000);
+    setInterval(function() {
       // Banco e cartão: só consultar quando estiver fora da edição da tela; não mudar seleção de conciliação em andamento.
       if (!document.hidden) {
         if (cartaoV513.dados) v6SincronizarCartao();
@@ -371,7 +374,10 @@
     },60000);
   });
 
+  window.addEventListener('focus',function() {
+    if (!document.hidden && aberto) v6SincronizarGlobal(true);
+  });
   document.addEventListener('visibilitychange',function() {
-    if (!document.hidden && aberto) setTimeout(function(){v6SincronizarGlobal(false);},650);
+    if (!document.hidden && aberto) setTimeout(function(){v6SincronizarGlobal(true);},650);
   });
 })();
