@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Finanças V6.0.5">
+  <meta name="apple-mobile-web-app-title" content="Finanças V6.0.6">
   
   <link rel="manifest" href="./manifest.json">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
@@ -332,7 +332,7 @@
 @media(max-width:767px){.conciliacao-grupo-resumo-v515{grid-template-columns:1fr}.conciliacao-grupo-lista-v515{max-height:34vh}}
 
 
-/* FLUXO DE CAIXA: calendário mensal. Preserva cores e cálculos da V6.0.5. */
+/* FLUXO DE CAIXA: calendário mensal. Preserva cores e cálculos da V6.0.6. */
 .fluxo-cal-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0 9px}
 .fluxo-cal-navegacao{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 .fluxo-cal-navegacao button{min-height:34px;min-width:36px;border:1px solid #d8dee6;border-radius:8px;background:#fff;color:#243449;font-weight:800}
@@ -388,13 +388,13 @@
 }
 
 </style>
-  <link rel="stylesheet" href="./v6.css?v=6.0.5-calendario-tema2">
+  <link rel="stylesheet" href="./v6.css?v=6.0.6-calendario-tema2">
 </head>
 <body>
 
   <nav class="navbar navbar-dark p-2">
     <div class="container-fluid d-flex justify-content-between align-items-center">
-      <span class="navbar-brand mb-0 h6">FLUXO DE CAIXA V6.0.5</span>
+      <span class="navbar-brand mb-0 h6">FLUXO DE CAIXA V6.0.6</span>
       <span class="badge bg-success" style="font-size: 11px;" id="status-conexao">🟢 Conectado</span>
     </div>
   </nav>
@@ -765,7 +765,8 @@
               <form id="formRegra" onsubmit="enviarDadosClienteNovos(event)">
                 <input type="hidden" id="editClienteId" value="">
                 <div class="mb-2"><label class="form-label small">Nome</label><input type="text" id="regraCliente" class="form-control form-control-sm" required></div>
-                <div class="mb-2"><label class="form-label small">Valor/Visita</label><input type="number" step="0.01" id="regraValor" class="form-control form-control-sm" required></div>
+                <div class="mb-2"><label class="form-label small" for="regraModalidade">Modalidade de cobrança</label><select id="regraModalidade" class="form-select form-select-sm" onchange="atualizarModalidadeClienteV606()" required><option value="VISITA">Por visita</option><option value="HORA">Por hora</option><option value="FIXO_MENSAL">Valor fixo mensal (mínimo 1 visita)</option></select><div id="regraModalidadeAjuda" class="form-text d-none">O valor mensal é cobrado uma única vez por mês com pelo menos uma visita na agenda, dividido entre os dias do termo. Sem visitas, não há previsão de receita.</div></div>
+                <div class="mb-2"><label id="regraValorLabel" for="regraValor" class="form-label small">Valor/Visita</label><input type="number" step="0.01" id="regraValor" class="form-control form-control-sm" required></div>
                 <div class="mb-2"><label class="form-label small">Termo atual</label><select id="regraCondicaoNome" class="form-select form-select-sm" required></select></div>
                 <div class="border rounded p-2 mb-2">
                   <div class="fw-semibold small mb-1">Mudança de condição programada (opcional)</div>
@@ -773,7 +774,7 @@
                     <div class="col-sm-7"><label class="form-label small" for="regraCondicaoFutura">Nova condição</label><select id="regraCondicaoFutura" class="form-select form-select-sm"></select></div>
                     <div class="col-sm-5"><label class="form-label small" for="regraInicioCondicaoFutura">Aplicar a partir de</label><input type="date" id="regraInicioCondicaoFutura" class="form-control form-control-sm"></div>
                   </div>
-                  <div class="form-text">Ex.: manter 2026 no termo atual e usar COLUMBIA 2027 apenas para visitas a partir de 01/01/2027. Valor/visita é independente desta mudança.</div>
+                  <div class="form-text">Ex.: manter 2026 no termo atual e usar COLUMBIA 2027 apenas para visitas a partir de 01/01/2027. O valor cadastrado é independente desta mudança.</div>
                 </div>
                 
                 <div class="row bg-light p-2 rounded mb-2">
@@ -781,12 +782,7 @@
                   <div class="col-6"><label class="form-label text-xs">A partir de</label><input type="date" id="regraDataVigor" class="form-control form-control-sm"></div>
                 </div>
 
-                <div class="form-check mb-3">
-                  <input class="form-check-input" type="checkbox" id="regraPorHora">
-                  <label class="form-check-label small fw-bold text-secondary" for="regraPorHora" style="cursor: pointer;">
-                    ⏰ Cobrar por Hora (Multiplicar pela agenda)
-                  </label>
-                </div>
+                <div class="mb-2"></div>
                 
                 <div class="d-flex gap-2">
                   <button type="submit" class="btn btn-sm btn-success flex-grow-1" id="btnClienteSubmit">Salvar</button>
@@ -800,6 +796,11 @@
       </div>
 
       <script>
+        function atualizarModalidadeClienteV606() {
+          var modo = document.getElementById('regraModalidade').value;
+          document.getElementById('regraValorLabel').textContent = modo === 'FIXO_MENSAL' ? 'Valor mensal total' : modo === 'HORA' ? 'Valor/Hora' : 'Valor/Visita';
+          document.getElementById('regraModalidadeAjuda').classList.toggle('d-none', modo !== 'FIXO_MENSAL');
+        }
         function enviarDadosClienteNovos(event) {
           event.preventDefault();
           const id = document.getElementById('editClienteId').value;
@@ -812,8 +813,13 @@
             inicioCondicaoFutura: document.getElementById('regraInicioCondicaoFutura').value,
             novoValor: document.getElementById('regraNovoValor').value,
             dataVigor: document.getElementById('regraDataVigor').value,
-            porHora: document.getElementById('regraPorHora').checked ? "SIM" : "NÃO"
+            modalidadeCobranca: document.getElementById('regraModalidade').value,
+            porHora: document.getElementById('regraModalidade').value === "HORA" ? "SIM" : "NÃO"
           };
+          if (dados.modalidadeCobranca === "FIXO_MENSAL" && !state.suportaFixoMensal) {
+            exibirAvisoNaTela("O backend ainda não confirmou suporte ao valor fixo mensal. Atualize a página.", "danger");
+            return;
+          }
           // Nao aceitar condicao futura se o Apps Script ainda estiver na versao anterior.
           if ((dados.condicaoFutura || dados.inicioCondicaoFutura) && !backendSuportaTermosAvancados_()) {
             exibirAvisoNaTela("Aguarde o deploy do Apps Script e atualize a pagina antes de programar um termo futuro.", "danger");
@@ -1129,7 +1135,7 @@
     </div>
 
     <div class="alert alert-info py-2 px-3 mt-3 mb-2" style="font-size:11px;">
-      ✅ <b>Modo ativo V6.0.5:</b> conciliação 1:1 ou múltipla N:N. Nenhuma ação é automática.
+      ✅ <b>Modo ativo V6.0.6:</b> conciliação 1:1 ou múltipla N:N. Nenhuma ação é automática.
     </div>
 
     <div id="pluggySyncV5103" class="pluggy-sync-v5103">
@@ -1492,7 +1498,7 @@
       document.getElementById('simData').value = hojeStr;
 
       atualizarLabelBarraMesDash();
-      // V6.0.5: abertura imediata, sem bloqueio biometrico nem trava ao retomar.
+      // V6.0.6: abertura imediata, sem bloqueio biometrico nem trava ao retomar.
       if (typeof v6CarregarComCache === 'function') v6CarregarComCache();
       else recarregarDadosGlobais();
     });
@@ -1500,6 +1506,8 @@
     function aplicarDadosGlobais(dadosPlanilha) {
       state.lancamentos = dadosPlanilha.lancamentos || [];
       state.regras = dadosPlanilha.regras || [];
+      var versaoDados = String(dadosPlanilha.versao || "0").split(".").map(Number);
+      state.suportaFixoMensal = versaoDados[0] > 6 || (versaoDados[0] === 6 && (versaoDados[1] > 0 || (versaoDados[1] === 0 && versaoDados[2] >= 6)));
       state.categorias = dadosPlanilha.categorias || [];
       state.condicoes = dadosPlanilha.condicoes || [];
       state.recorrenciasConfig = dadosPlanilha.recorrenciasConfig || [];
@@ -1513,7 +1521,7 @@
       if (dadosPlanilha.versao) {
         var marca = document.querySelector('.navbar-brand');
         if (marca) {
-          var front = '6.0.5';
+          var front = '6.0.6';
           var back = String(dadosPlanilha.versao || '');
           var parseV = function(v) { return String(v).split('.').map(function(x){ return Number(x) || 0; }); };
           var maiorOuIgual = function(a,b) {
@@ -1823,7 +1831,7 @@
       state.regras.forEach(function(r) {
         var textoReajuste = r.novoValor ? `<br><small class="text-muted">📈 R$ ${r.novoValor} de reajuste</small>` : "";
         var condFutura = r.condicaoFutura && r.inicioCondicaoFutura ? `<br><small class="text-primary">A partir de ${r.inicioCondicaoFutura.split('-').reverse().join('/')}: ${r.condicaoFutura}</small>` : "";
-        var badgeHora = r.porHora ? '<span class="badge bg-info-subtle text-info-emphasis ms-1">⏰/h</span>' : '';
+        var badgeHora = r.modalidadeCobranca === "FIXO_MENSAL" ? '<span class="badge bg-success-subtle text-success-emphasis ms-1">Fixo mensal · mín. 1 visita</span>' : r.porHora ? '<span class="badge bg-info-subtle text-info-emphasis ms-1">⏰/h</span>' : '';
         htmlRegras += `<tr><td><b>${r.cliente}</b>${badgeHora}<br><small class="text-success"> ${r.condicaoNome}</small>${condFutura}${textoReajuste}</td><td class="text-end">R$ ${r.valorVisita.toFixed(2)}</td><td class="text-end"><button type="button" class="btn btn-xs text-primary border-0" onclick="abrirModoEdicaoCliente(${r.id})">✏️</button><button type="button" class="btn btn-xs text-danger border-0" onclick="pedirConfirmacaoDeletarSimples('RegrasClientes', ${r.id})">🗑️</button></td></tr>`;
       });
       document.getElementById('tbodyRegras').innerHTML = htmlRegras || "<tr><td>Nenhum cliente cadastrado.</td></tr>";
@@ -2179,31 +2187,16 @@
       document.getElementById('regraInicioCondicaoFutura').value = item.inicioCondicaoFutura || "";
       document.getElementById('regraNovoValor').value = item.novoValor || "";
       document.getElementById('regraDataVigor').value = item.dataVigor || "";
-      document.getElementById('regraPorHora').checked = !!item.porHora;
+      document.getElementById('regraModalidade').value = item.modalidadeCobranca || (item.porHora ? 'HORA' : 'VISITA');
+      atualizarModalidadeClienteV606();
       document.getElementById('formClienteTitulo').innerText = "✏️ Editando Cliente";
       document.getElementById('btnClienteSubmit').innerText = "Atualizar Cliente";
       document.getElementById('btnCancelarClienteEdicao').classList.remove('d-none');
     }
 
-    function cancelarClienteEdicao() { document.getElementById('editClienteId').value = ""; document.getElementById('formRegra').reset(); document.getElementById('formClienteTitulo').innerText = "🤝 Gerenciar Cliente"; document.getElementById('btnClienteSubmit').innerText = "Salvar Vínculo"; document.getElementById('btnCancelarClienteEdicao').classList.add('d-none'); }
+    function cancelarClienteEdicao() { document.getElementById('editClienteId').value = ""; document.getElementById('formRegra').reset(); atualizarModalidadeClienteV606(); document.getElementById('formClienteTitulo').innerText = "🤝 Gerenciar Cliente"; document.getElementById('btnClienteSubmit').innerText = "Salvar Vínculo"; document.getElementById('btnCancelarClienteEdicao').classList.add('d-none'); }
 
-    function processarClienteForm(e) {
-      e.preventDefault(); var idEdit = document.getElementById('editClienteId').value;
-      var dados = { id: idEdit, cliente: document.getElementById('regraCliente').value, valorVisita: document.getElementById('regraValor').value, condicaoNome: document.getElementById('regraCondicaoNome').value, novoValor: document.getElementById('regraNovoValor').value, dataVigor: document.getElementById('regraDataVigor').value };
-      if (idEdit) { 
-        google.script.run.withSuccessHandler(function() { 
-          cancelarClienteEdicao(); 
-          exibirAvisoNaTela("Cliente updated!", "success");
-          recarregarDadosGlobais(); 
-        }).atualizarClienteBackend(dados); 
-      } else { 
-        google.script.run.withSuccessHandler(function() { 
-          document.getElementById('formRegra').reset(); 
-          exibirAvisoNaTela("Cliente cadastrado!", "success");
-          recarregarDadosGlobais(); 
-        }).salvarRegra(dados); 
-      }
-    }
+    function processarClienteForm(e) { return enviarDadosClienteNovos(e); }
 
     function montarDetalhesCalendario(listaFiltrada, titulo) {
       if (!listaFiltrada.length) return;
@@ -4601,7 +4594,7 @@ function abrirMeuPluggyV5122() {
       document.getElementById('cardMenorSaldoData').innerText = dataMenorSaldo === hojeStr ? 'Hoje / pendências atuais' : dataMenorSaldo.split('-').reverse().join('/');
       document.getElementById('cardMenorSaldoContainer').className = 'stat-card cockpit-card ' + obterClasseStatusCaixa(menorSaldo);
 
-      // Saldo, contas, cores e projeções seguem o mesmo motor da V6.0.5.
+      // Saldo, contas, cores e projeções seguem o mesmo motor da V6.0.6.
       // Apenas a apresentação muda de tabela/gráfico para calendário mensal.
       renderizarCalendarioFluxo(mapaDatas, mapaPendentes, hojeStr);
     }
@@ -4610,6 +4603,6 @@ function abrirMeuPluggyV5122() {
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
   <script src="./horas.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="./v6.js?v=6.0.5"></script>
+  <script src="./v6.js?v=6.0.6"></script>
 </body>
 </html>
