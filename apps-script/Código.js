@@ -1,7 +1,7 @@
 // REDEPLOY V5.14.0 - token clasp renovado 2026-09-30
 // DEPLOY V5.14.0 - 2026-09-30
 // V5.15.0 - conciliação bancária N:N
-var VERSAO_SISTEMA = "6.0.6";
+var VERSAO_SISTEMA = "6.0.7";
 var ESTRUTURA_CACHE_EXECUCAO_ = false;
 var COL_LANC_ID = 8;
 var COL_LANC_ORIGEM = 9;
@@ -415,7 +415,7 @@ function obterDadosIniciais() {
     if (dataCond[c][0]) {
       condicoes.push({
         id: Number(dataCond[c][5]), nome: dataCond[c][0], periodo: dataCond[c][1], diaCorte: Number(dataCond[c][2]),
-        mesDeslocamento: Number(dataCond[c][3]), diaPagamento: dataCond[c][4] !== undefined && dataCond[c][4] !== null ? String(dataCond[c][4]).trim() : "0",
+        mesDeslocamento: Number(dataCond[c][3]), diaPagamento: normalizarDiasPagamentoV607_(dataCond[c][4], dataCond[c][1], dataCond[c][6]),
         modoPagamento: String(dataCond[c][6] || "PADRAO").toUpperCase()
       });
     }
@@ -500,6 +500,23 @@ function marcarEmAbertoBackend(idLancamento, novaData) {
   return novaIso ? "Mantido em aberto e adiado para " + novaIso.split('-').reverse().join('/') + "." : "Mantido em aberto. Se não liquidar, continuará aparecendo nas pendências.";
 }
 
+// O Sheets em pt-BR pode transformar a lista "8,23" em número 8.23.
+// Recupera apenas listas mensais padrão inequívocas; não altera outros ciclos.
+function normalizarDiasPagamentoV607_(valor, periodo, modo, entradaNova) {
+  var texto = valor === undefined || valor === null ? "0" : String(valor).trim();
+  if (periodo !== "Mensal" || String(modo || "PADRAO").toUpperCase() !== "PADRAO") return texto;
+  var m = texto.match(/^(\d{1,2})\.(\d{1,2})$/);
+  if (m && Number(m[1]) >= 1 && Number(m[1]) <= 31 &&
+      Number(m[2]) >= 1 && Number(m[2]) <= 31 && Number(m[1]) !== Number(m[2])) {
+    // Um decimal numérico de um dígito 1, 2 ou 3 pode ter perdido zero final.
+    // Não adivinha se era dia 2 ou 20, por exemplo.
+    if (typeof valor === "number" && m[2].length === 1 && /^[123]$/.test(m[2])) return texto;
+    return m[1] + "," + m[2];
+  }
+  if (entradaNova && texto.indexOf(",") !== -1) return texto.split(",").map(function(d) {return d.trim();}).join(",");
+  return texto;
+}
+
 function salvarCondicaoPagamento(dados) {
   garantirEstruturaV58_();
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("CondicoesPagamento");
@@ -510,7 +527,7 @@ function salvarCondicaoPagamento(dados) {
   if (modo !== "PADRAO" && modo !== "ANTECIPADO") throw new Error("Modo de pagamento invalido.");
   var periodo = String(dados.periodo || "");
   var corte = Number(dados.diaCorte);
-  var dia = String(dados.diaPagamento || "").trim();
+  var dia = normalizarDiasPagamentoV607_(dados.diaPagamento, periodo, modo, true);
   var desloc = Number(dados.mesDeslocamento);
   if (modo === "ANTECIPADO") {
     if (periodo !== "Semanal" && periodo !== "Mensal") throw new Error("Ciclo antecipado deve ser semanal ou mensal.");
@@ -522,7 +539,12 @@ function salvarCondicaoPagamento(dados) {
       throw new Error("Para mensal antecipado, informe fechamento e pagamento entre 1 e 31.");
     }
   }
-  sh.appendRow([dados.nome, periodo, corte, desloc, dia, id, modo]);
+  // Grava o dia de pagamento como texto ANTES de inserir a lista.
+  // Evita coerção de "8,23" para 8.23 e perda de zeros (8,20 -> 8.2).
+  var linha = sh.getLastRow() + 1;
+  if (linha > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 1);
+  sh.getRange(linha, 5).setNumberFormat("@");
+  sh.getRange(linha, 1, 1, 7).setValues([[dados.nome, periodo, corte, desloc, dia, id, modo]]);
   registrarLog_("CRIAR_CONDICAO", id, dados.nome);
   return "Condição cadastrada!";
 }
@@ -1321,7 +1343,7 @@ function carregarCondicoesRapido_() {
   var dados = sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues();
   dados.forEach(function(r) {
     if (!r[0]) return;
-    out.push({ nome: r[0], periodo: r[1], diaCorte: Number(r[2]), mesDeslocamento: Number(r[3]), diaPagamento: r[4] !== undefined && r[4] !== null ? String(r[4]).trim() : "0", modoPagamento: String(r[6] || "PADRAO").toUpperCase() });
+    out.push({ nome: r[0], periodo: r[1], diaCorte: Number(r[2]), mesDeslocamento: Number(r[3]), diaPagamento: normalizarDiasPagamentoV607_(r[4], r[1], r[6]), modoPagamento: String(r[6] || "PADRAO").toUpperCase() });
   });
   return out;
 }
