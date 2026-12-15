@@ -10,7 +10,8 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 
-from flow import Backend, Flow
+from flow import Backend, Flow, today
+from starlette.responses import JSONResponse
 
 
 def require(name):
@@ -36,8 +37,22 @@ JWKS = PyJWKClient(https("MUSE_OAUTH_JWKS_URL"), timeout=10)
 OWNER = require("MUSE_OWNER_SUB")
 CLIENT = require("MUSE_OAUTH_CLIENT_ID")
 SCOPE = "fluxo"
-flow = Flow(Backend(require("FLUXO_API_URL")), require("MUSE_DB_PATH"),
-            os.environ.get("MUSE_ENABLE_WRITES") == "true")
+class DemoBackend:
+    """Dados artificiais, sem conexão com Apps Script."""
+    def snapshot(self):
+        return {"categorias":[{"nome":"DEMONSTRAÇÃO"}], "lancamentos":[
+            {"id":1,"data":today().isoformat(),"descricao":"Receita fictícia","valor":100,"tipo":"Receita","status":"Consolidado"},
+            {"id":2,"data":today().isoformat(),"descricao":"Despesa fictícia","valor":25,"tipo":"Despesa","status":"Em Aberto"}]}
+
+    def create(self, item):
+        raise PermissionError("Ambiente de demonstração não grava.")
+
+
+DEMO = os.environ.get("MUSE_MODE", "demo") == "demo"
+if not DEMO:
+    # Fail closed until backend security and independent approval are implemented.
+    raise RuntimeError("Acesso a dados reais bloqueado nesta versão de homologação.")
+flow = Flow(DemoBackend(), require("MUSE_DB_PATH"), False)
 
 
 class Verifier(TokenVerifier):
@@ -64,6 +79,11 @@ mcp = FastMCP("Fluxo de Caixa RF", host="0.0.0.0", port=int(os.environ.get("PORT
               auth=AuthSettings(issuer_url=AnyHttpUrl(ISSUER),
                                 resource_server_url=AnyHttpUrl(RESOURCE),
                                 required_scopes=[SCOPE]))
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request):
+    return JSONResponse({"status":"ok","ambiente":"demo","gravacoes":False})
 
 
 @mcp.tool()
