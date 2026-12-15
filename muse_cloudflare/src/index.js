@@ -3,6 +3,8 @@ import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { env } from "cloudflare:workers";
 export { MuseLedger } from "./ledger.js";
+export { PluggyLedger } from "./pluggy-ledger.js";
+import { ready as pluggyReady, verify as verifyPluggy, parseEvent as parsePluggyEvent } from "./pluggy.js";
 import { authorize } from "./auth.js";
 import { backendUrl } from "./backend.generated.js";
 import { snapshot, balance, search, categories } from "./flow.js";
@@ -11,7 +13,7 @@ const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:true};
 const answer=data=>({content:[{type:"text",text:JSON.stringify({ambiente:"REAL",...data})}]});
 const failure=()=>({isError:true,content:[{type:"text",text:"Não foi possível consultar o financeiro. Verifique os filtros ou tente novamente."}]});
 function createServer(){
-  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.4.0"});
+  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.4.1"});
   const run=fn=>async args=>{try{return answer(fn(await snapshot(backendUrl),args));}catch{return failure();}};
   server.registerTool("consultar_saldo",{description:"Consulta o saldo real consolidado do fluxo e projeta receitas e despesas até uma data (padrão: 90 dias). Não é o saldo bancário.",inputSchema:z.object({ate:z.string().optional()}),annotations},run(balance));
   server.registerTool("consultar_lancamentos",{description:"Consulta lançamentos reais por período AAAA-MM-DD, tipo, descrição e pendências. Padrão: início do mês até 30 dias à frente.",inputSchema:z.object({inicio:z.string().optional(),fim:z.string().optional(),tipo:z.enum(["Receita","Despesa"]).optional(),descricao:z.string().max(160).optional(),somente_pendentes:z.boolean().optional(),limite:z.number().int().min(1).max(100).optional()}),annotations},run(search));
@@ -36,7 +38,31 @@ export default {
   async fetch(request,env,ctx){
     const path=new URL(request.url).pathname;
     const configured=typeof env.MUSE_TOKEN==="string"&&/^[a-fA-F0-9]{64}$/.test(env.MUSE_TOKEN);
-    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:configured&&!!env.MUSE_LEDGER&&env.MUSE_ENABLE_WRITES==="true",versao:"0.4.0",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
+    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:configured&&!!env.MUSE_LEDGER&&env.MUSE_ENABLE_WRITES==="true",versao:"0.4.1",webhook_pluggy:!!env.PLUGGY_LEDGER&&pluggyReady(env)?"configurado":"pendente",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
+    if(path==="/pluggy/status"){
+      if(request.method!=="GET")return new Response("Method not allowed",{status:405});
+      if(!await authorize(request,env.MUSE_TOKEN))return new Response("Unauthorized",{status:401});
+      if(!env.PLUGGY_LEDGER)return Response.json({status:"pendente"},{status:503});
+      const stub=env.PLUGGY_LEDGER.get(env.PLUGGY_LEDGER.idFromName("pluggy-rf-v1"));
+      const res=await stub.fetch("https://pluggy.internal/status");
+      return Response.json({configurado:pluggyReady(env),...await res.json()},{headers:{"Cache-Control":"no-store"}});
+    }
+    if(path==="/pluggy/webhook"||path.startsWith("/pluggy/webhook/")){
+      if(request.method!=="POST")return new Response("Method not allowed",{status:405});
+      if(!env.PLUGGY_LEDGER||!pluggyReady(env))return new Response("Unavailable",{status:503});
+      const reader=request.body?.getReader();
+      if(!reader)return new Response("Bad request",{status:400});
+      let chunks=[],size=0;
+      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>262144){await reader.cancel();return new Response("Too large",{status:413});}chunks.push(value);}
+      const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+      const raw=new TextDecoder().decode(bytes);
+      if(!await verifyPluggy(request,raw,env))return new Response("Unauthorized",{status:401});
+      const event=parsePluggyEvent(raw,env.PLUGGY_WEBHOOK_CLIENT_ID);
+      if(!event)return new Response("Bad request",{status:400});
+      if(event.ignored)return Response.json({accepted:true,ignored:true},{status:202});
+      const stub=env.PLUGGY_LEDGER.get(env.PLUGGY_LEDGER.idFromName("pluggy-rf-v1"));
+      return stub.fetch("https://pluggy.internal/event",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(event)});
+    }
     if(path!=="/mcp")return new Response("Not found",{status:404});
     if(!await authorize(request,env.MUSE_TOKEN))return new Response("Unauthorized",{status:401,headers:{"WWW-Authenticate":"Bearer realm=\"Fluxo de Caixa RF\"","Cache-Control":"no-store"}});
     const response=await handler(request,env,ctx);
