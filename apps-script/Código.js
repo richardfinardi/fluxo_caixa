@@ -5575,6 +5575,48 @@ function musePlanoGestaoV2_(pedido) {
       var hora=find(rel.horas,p.idHora);args=hora.id;fn="excluirHoraRelatorio";depois={horaRemovida:hora,totalHoras:Math.round((rel.totalHoras-hora.totalHoras)*100)/100,valorPrevisto:Math.round((rel.totalHoras-hora.totalHoras)*rel.valorHora*100)/100};
     }
     efeito="Altera apontamentos e recalcula a previsão de receita vinculada.";
+  }else if(a==="CONCILIAR_GRUPO"||a==="PAGAMENTO_FATURA"){
+    var mids=a==="PAGAMENTO_FATURA"?[p.id_movimento]:p.ids_movimentos,lids=a==="PAGAMENTO_FATURA"?(p.id?[p.id]:[]):p.ids_lancamentos;
+    if(!Array.isArray(mids)||!mids.length||mids.length>20||!Array.isArray(lids)||lids.length>20||new Set(mids.map(String)).size!==mids.length||new Set(lids.map(String)).size!==lids.length)err("Informe IDs únicos dos movimentos e lançamentos (até 20 de cada).");
+    var pend=lerMovimentosBancoV59_(),transf=detectarTransferenciasInternasV59_(pend).paresPorId;
+    var ms=mids.map(function(id){
+      var m=encontrarMovimentoBancoLinhaV510_(txt(id));validarMovimentoNovoV510_(m);
+      if(!m.valor||/PENDING|PROCESSING|SCHEDULED|CANCEL|FAILED|REJECT|PENDENTE/.test(norm(m.statusBanco))||transf[m.idPluggy])err("Movimento não liquidado ou transferência interna.");
+      if(parecePagamentoCartaoV513_(m)!==(a==="PAGAMENTO_FATURA"))err("Use o procedimento específico para pagamento de fatura.");
+      return {idPluggy:m.idPluggy,conta:m.conta,data:m.data,descricao:m.descricao,valor:m.valor,statusBanco:m.statusBanco,statusConciliacao:m.statusConciliacao};
+    });
+    var tipoG=ms[0].valor<0?"Despesa":"Receita";
+    if(ms.some(function(m){return (m.valor<0?"Despesa":"Receita")!==tipoG;}))err("Não misture entradas e saídas.");
+    var totalB=ms.reduce(function(sum,m){return sum+Math.round(Math.abs(m.valor)*100);},0);
+    var disponiveis=obterLancamentosDisponiveisConciliacaoV601();
+    var ls=lids.map(function(id){
+      if(a==="PAGAMENTO_FATURA"){
+        var l=find(d.lancamentos,id),sh=ss.getSheetByName("Lancamentos"),r=sh.getRange(encontrarLinhaPorId_(sh,l.id,COL_LANC_ID),1,1,18).getValues()[0];
+        if(r[15]||norm(l.status)==="CONSOLIDADO"||norm(l.status)==="PAGO NO CARTAO"||l.tipo!=="Despesa"||!(l.origem==="CARTAO_PLUGGY"||norm(l.descricao).indexOf("FATURA CARTAO")===0))err("Selecione previsão de fatura não conciliada.");
+        return {id:l.id,data:l.data,descricao:l.descricao,valor:l.valor,tipo:l.tipo,categoria:l.categoria,status:l.status};
+      }
+      var t=find(disponiveis,id);if(t.tipo!==tipoG||t.valor<=0)err("Lançamento incompatível.");return t;
+    });
+    chave="grupo:"+mids.map(String).sort().join("|");
+    if(!ls.length){
+      if(a!=="PAGAMENTO_FATURA")err("Selecione pelo menos um lançamento.");
+      var abertas=d.lancamentos.filter(function(l){return (l.origem==="CARTAO_PLUGGY"||norm(l.descricao).indexOf("FATURA CARTAO")===0)&&["PROJETADO","EM ABERTO"].indexOf(norm(l.status))>=0;});
+      if(abertas.length)err("Há previsões de fatura; selecione a correspondente antes de criar outra.");
+      fn="criarLancamentoBancoV510";args={idPluggy:ms[0].idPluggy,descricao:"PAGAMENTO CARTÃO",categoria:cat("CARTÃO"),lembrar:false};
+      antes={movimentos:ms};depois={novoLancamento:{descricao:args.descricao,categoria:args.categoria,valor:totalB/100,tipo:"Despesa",data:ms[0].data,status:"Consolidado"}};estado={movimentos:ms,abertas:abertas};efeito="Registra somente o pagamento já efetivado da fatura; não paga o banco.";
+    }else{
+      var totalL=ls.reduce(function(sum,l){return sum+Math.round(Number(l.valor)*100);},0),dif=totalB-totalL;
+      if(dif!==0&&p.ratearDiferenca!==true)err("Valores divergem; solicite confirmação do usuário para rateio e prepare novamente com ratearDiferenca=true.");
+      var rateio=dif===0?ls.map(function(l){return l.valor;}):ratearValorConciliacaoV602_(ls.map(function(l){return l.valor;}),totalB/100);
+      var ultima=ms.map(function(m){return m.data;}).sort().pop();
+      fn="conciliarGrupoBancoV515";args={banco:ms.map(function(m){return {idPluggy:m.idPluggy};}),fluxo:ls.map(function(l){return {idLancamento:l.id};}),ratearDiferenca:dif!==0,observacao:"Conciliação confirmada via Muse"};
+      antes={movimentos:ms,lancamentos:ls,totalBanco:totalB/100,totalPrevisto:totalL/100};depois={data:ultima,status:"Consolidado",diferenca:dif/100,realizado:ls.map(function(l,i){return {id:l.id,descricao:l.descricao,previsto:l.valor,realizado:rateio[i]};})};estado=antes;efeito="Concilia o grupo, preserva os valores previstos e grava realizados; não movimenta dinheiro.";
+    }
+  }else if(a==="REGISTRAR_PAGAMENTO_CARTAO"){
+    var v=lanc(p.id,false),l=v.l;if(l.tipo!=="Despesa")err("Somente despesa.");
+    var card=find(lerCartoesV513_(),p.accountId,"accountId"),dt=date(p.data),n=integer(p.parcelas,1,48);
+    if(dt>hojeIso_())err("Registre somente pagamento já efetivado.");
+    fn="pagarLancamentoComCartaoV516";args={idLancamento:l.id,accountId:card.accountId,cartao:card.nome,parcelas:n,dataPagamento:dt};antes=l;depois={status:"Pago no cartao",cartao:card.nome,conta:card.conta,data:dt,parcelas:n};estado={linha:v.row,cartao:card.accountId};chave="lanc:"+l.id;efeito="Marca despesa paga no cartão, sem nova saída bancária. Não realiza pagamento.";
   }else if(a==="IGNORAR_MOVIMENTO"){
     var m=encontrarMovimentoBancoLinhaV510_(txt(p.id_movimento));validarMovimentoNovoV510_(m);antes={idPluggy:m.idPluggy,conta:m.conta,data:m.data,descricao:m.descricao,valor:m.valor,statusBanco:m.statusBanco,statusConciliacao:m.statusConciliacao};estado=antes;fn="ignorarMovimentoBancoV510";args=m.idPluggy;chave="banco:"+m.idPluggy;efeito="Marca movimento ignorado; não cria lançamento.";
   }else if(a==="CONCILIAR_COMPRA_CARTAO"){
