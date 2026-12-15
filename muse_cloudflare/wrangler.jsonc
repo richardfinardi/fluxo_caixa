@@ -19,6 +19,10 @@
       {
         "name": "MUSE_LEDGER",
         "class_name": "MuseLedger"
+      },
+      {
+        "name": "PLUGGY_LEDGER",
+        "class_name": "PluggyLedger"
       }
     ]
   },
@@ -27,6 +31,12 @@
       "tag": "muse-ledger-v1",
       "new_sqlite_classes": [
         "MuseLedger"
+      ]
+    },
+    {
+      "tag": "pluggy-ledger-v1",
+      "new_sqlite_classes": [
+        "PluggyLedger"
       ]
     }
   ]
