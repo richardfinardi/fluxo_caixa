@@ -1,0 +1,24 @@
+name: Muse Cloudflare - build
+on:
+  push:
+    branches: [integracao-muse-mcp]
+    paths:
+      - 'muse_cloudflare/**'
+      - '.github/workflows/muse-cloudflare-test.yml'
+permissions:
+  contents: read
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: muse_cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build
