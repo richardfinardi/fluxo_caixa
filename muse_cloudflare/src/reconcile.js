@@ -5,6 +5,7 @@ const pick=(x,keys)=>Object.fromEntries(keys.map(k=>[k,x[k]??""]));
 const mv=x=>pick(x,["idPluggy","conta","data","descricao","valor","statusBanco","statusConciliacao"]);
 const target=x=>pick(x,["id","data","descricao","valor","tipo","categoria","status"]);
 const norm=x=>String(x??"").normalize("NFKC").trim().toLowerCase();
+const invalidStatus=x=>/pending|processing|scheduled|cancel|failed|reject|pendente/.test(norm(x));
 export async function callBackend(url,funcao,args,fetcher=fetch){
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url))throw Error("Backend inválido.");
   if(!["obterConciliacaoBancoV59","obterLancamentosDisponiveisConciliacaoV601","conciliarMovimentoBancoV510","criarLancamentoBancoV510","confirmarTransferenciaBancoV510"].includes(funcao))throw Error("Operação não permitida.");
@@ -32,8 +33,10 @@ export async function prepareReconciliation(url,input,fetcher=fetch){
   if(!ids.test(input.id_movimento||""))throw Error("ID de movimento inválido.");
   const rows=await pending(url,fetcher);
   const m=rows.find(x=>x.idPluggy===input.id_movimento);
-  if(!m||m.statusConciliacao!=="NOVO"||norm(m.statusBanco)==="pending"||!cents(m.valor))throw Error("Movimento inexistente, já tratado ou pendente no banco.");
+  if(!m||m.statusConciliacao!=="NOVO"||invalidStatus(m.statusBanco)||!cents(m.valor))throw Error("Movimento inexistente, já tratado ou pendente no banco.");
   const action=input.acao;
+  if(m.sugestao?.tipo==="TRANSFERENCIA_INTERNA"&&action!=="TRANSFERENCIA")throw Error("Use a ação TRANSFERENCIA para as duas pontas.");
+  if(m.sugestao?.tipo==="PAGAMENTO_CARTAO")throw Error("Pagamento de fatura exige revisão na tela Banco nesta versão.");
   const revision={movimento:mv(m)};
   let funcao,args={idPluggy:m.idPluggy,lembrar:false},preview={acao:action,movimento:mv(m)};
   if(action==="CONCILIAR"){
@@ -52,10 +55,9 @@ export async function prepareReconciliation(url,input,fetcher=fetch){
   }else if(action==="TRANSFERENCIA"){
     const par=m.sugestao?.tipo==="TRANSFERENCIA_INTERNA"?m.sugestao.par:null;
     if(!par||par.idPluggy!==input.id_par)throw Error("Par não corresponde à sugestão atual.");
-    // The existing backend hides the positive side in the pending list. It revalidates both
-    // sides under the lock. For now transfers remain in the manual UI rather than inventing
-    // a snapshot of the hidden side, including its actual bank status.
-    throw Error("Transferência interna deve ser confirmada na tela Banco nesta versão.");
+    if(par.statusConciliacao!=="NOVO"||invalidStatus(par.statusBanco)||m.conta===par.conta||Math.sign(m.valor)===Math.sign(par.valor)||Math.abs(cents(m.valor)+cents(par.valor))>1)throw Error("Par inválido ou ainda pendente.");
+    revision.par=mv(par);args.idPar=par.idPluggy;funcao="confirmarTransferenciaBancoV510";
+    preview={...preview,par:mv(par),efeito:"Marcar ambas as pontas como transferência interna sem criar receita ou despesa."};
   }else throw Error("Ação inválida.");
   args.museRevisao=revision;
   return {funcao,args,preview};
@@ -64,6 +66,6 @@ export async function executeReconciliation(url,draft,fetcher=fetch){
   // Ensure the currently deployed backend honors the revision guard.
   await pending(url,fetcher);
   const result=await callBackend(url,draft.funcao,draft.args,fetcher);
-  if(typeof result!=="string"||!/(conciliad|conciliação)/i.test(result))throw Error("Resultado incerto; verifique o fluxo.");
+  if(typeof result!=="string"||!/(conciliad|conciliação|transferência interna.*confirmada)/i.test(result))throw Error("Resultado incerto; verifique o fluxo.");
   return result;
 }
