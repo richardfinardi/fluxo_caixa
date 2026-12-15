@@ -41,3 +41,8 @@ Variáveis de ambiente, todas configuradas no host, nunca no Git:
 - Só habilitar MUSE_ENABLE_WRITES=true após validar os itens acima. Não usar o banco de produção nos testes.
 
 Referências: https://ajuda.omie.com.br/pt-BR/articles/18951525-conectando-o-omie-ao-muse-da-meta-mcp e https://atendimento.nuvemshop.com.br/pt_BR/conectores-de-ia/como-conectar-sua-loja-nuvemshop-ao-muse-o-agente-de-ia-da-meta .
+
+## Homologação no Railway
+Esta versão bloqueia modo real no servidor, independentemente de MUSE_ENABLE_WRITES. Não configure URL financeira real. Use branch integracao-muse-mcp, diretório raiz /muse_mcp, arquivo de configuração /muse_mcp/railway.toml, Dockerfile e uma única réplica. Gere domínio HTTPS e configure MUSE_RESOURCE_URL com /mcp. Configure provedor OAuth e os valores MUSE_OAUTH_ISSUER, MUSE_OAUTH_JWKS_URL, MUSE_OAUTH_CLIENT_ID e MUSE_OWNER_SUB; não inventar credenciais. Para persistência, monte volume privado em /data e valide permissão de escrita para UID 10001 (ou configure outro diretório persistente via MUSE_DB_PATH). O plano e eventual cobrança devem ser aprovados pelo proprietário.
+
+/health não retorna informação financeira. A conexão MCP exige token válido. As consultas em homologação devolvem exclusivamente dados fictícios, e confirmar_lancamento recusa gravações. O modo real exige alteração de código após os critérios de segurança acima, e não pode ser ligado por variável de ambiente nesta versão.
