@@ -5,4 +5,4 @@ const data={categorias:[{nome:"EMPRESA"}],lancamentos:[{id:1,data:"2026-12-15",d
 test("saldo igual ao cockpit com vencidos e sem cartão",()=>{const b=balance(data,{ate:"2026-12-16"},"2026-12-15");assert.equal(b.saldo_real,100);assert.equal(b.saldo_projetado,70);});
 test("busca e categorias",()=>{assert.deepEqual(categories(data),["EMPRESA"]);assert.equal(search(data,{inicio:"2026-12-01",fim:"2026-12-31",somente_pendentes:true},"2026-12-15").quantidade,2);});
 test("data inválida",()=>assert.throws(()=>balance(data,{ate:"2026-02-30"},"2026-12-15")));
-test("consulta somente função permitida",async()=>{const d=await snapshot("https://script.google.com/macros/s/test/exec",async(url,opts)=>{assert.deepEqual(JSON.parse(opts.body),{funcao:"obterDadosIniciais",retornarDados:false});return Response.json(data);});assert.deepEqual(d,data);});
+test("consulta somente função permitida",async()=>{const d=await snapshot("https://script.google.com/macros/s/test/exec",async(url,opts)=>{assert.deepEqual(JSON.parse(opts.body),{funcao:"obterDadosIniciais",args:{somenteConsultaMuse:true},retornarDados:false});return Response.json(data);});assert.deepEqual(d,data);});
