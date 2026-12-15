@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+src/backend.generated.js
+.dev.vars
+.dev.vars.*
+.env
+.env.*
