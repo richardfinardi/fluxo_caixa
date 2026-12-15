@@ -32,9 +32,9 @@ export async function verify(request,raw,env){
 }
 export function parseEvent(raw,clientId){
   let p;try{p=JSON.parse(raw);}catch{return null;}
-  if(!p||p.clientId!==clientId||!ID.test(p.eventId||""))return null;
+  if(!p||p.clientId!==clientId||typeof p.eventId!=="string"||!ID.test(p.eventId))return null;
   if(!EVENT_TYPES.has(p.event))return {ignored:true};
-  if(!ID.test(p.itemId||""))return null;
+  if(typeof p.itemId!=="string"||!ID.test(p.itemId))return null;
   // Store identifiers only, never bank data, raw payload, or supplied URLs.
   return {id:p.eventId,type:p.event,import:IMPORT_TYPES.has(p.event)};
 }
