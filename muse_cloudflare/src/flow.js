@@ -7,14 +7,14 @@ const iso = x => {
 const add = (d,n) => {const x=new Date(d+"T12:00:00Z");x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
 export async function snapshot(url,fetcher=fetch) {
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) throw new Error("Backend não configurado.");
-  const r=await fetcher(url,{method:"POST",redirect:"follow",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({funcao:"obterDadosIniciais",retornarDados:false}),signal:AbortSignal.timeout(60000)});
+  const r=await fetcher(url,{method:"POST",redirect:"follow",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({funcao:"obterDadosIniciais",args:{somenteConsultaMuse:true},retornarDados:false}),signal:AbortSignal.timeout(60000)});
   if(!r.ok) throw new Error("Financeiro indisponível.");
   const data=await r.json();
   if(data.erro||!Array.isArray(data.lancamentos)||!Array.isArray(data.categorias)) throw new Error("Resposta inválida do financeiro.");
   return data;
 }
 export function categories(data){
-  return [...new Set(data.categorias.map(c=>String(c.nome||"").trim()).filter(Boolean))].sort();
+  return [...new Set(data.categorias.map(c=>String(c.nome||"").trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
 }
 export function search(data,{inicio,fim,tipo,descricao="",somente_pendentes=false,limite=50}={},now=today()){
   inicio=iso(inicio||now.slice(0,7)+"-01");fim=iso(fim||add(now,30));
