@@ -8,5 +8,26 @@
   "workers_dev": true,
   "observability": {
     "enabled": false
-  }
+  },
+  "keep_vars": true,
+  "preview_urls": false,
+  "vars": {
+    "MUSE_ENABLE_WRITES": "true"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MUSE_LEDGER",
+        "class_name": "MuseLedger"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "muse-ledger-v1",
+      "new_sqlite_classes": [
+        "MuseLedger"
+      ]
+    }
+  ]
 }
