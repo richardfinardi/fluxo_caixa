@@ -1,0 +1,101 @@
+"""Servidor MCP remoto. Requer provedor OAuth externo e configuração explícita."""
+import asyncio
+import os
+from urllib.parse import urlparse
+
+import jwt
+from jwt import PyJWKClient
+from pydantic import AnyHttpUrl
+from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.fastmcp import FastMCP
+
+from flow import Backend, Flow
+
+
+def require(name):
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError("Configure " + name)
+    return value
+
+
+def https(name):
+    value = require(name)
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise RuntimeError("HTTPS obrigatório em " + name)
+    return value
+
+
+ISSUER = https("MUSE_OAUTH_ISSUER")
+RESOURCE = https("MUSE_RESOURCE_URL")
+if urlparse(RESOURCE).path != "/mcp":
+    raise RuntimeError("MUSE_RESOURCE_URL deve terminar em /mcp")
+JWKS = PyJWKClient(https("MUSE_OAUTH_JWKS_URL"), timeout=10)
+OWNER = require("MUSE_OWNER_SUB")
+CLIENT = require("MUSE_OAUTH_CLIENT_ID")
+SCOPE = "fluxo"
+flow = Flow(Backend(require("FLUXO_API_URL")), require("MUSE_DB_PATH"),
+            os.environ.get("MUSE_ENABLE_WRITES") == "true")
+
+
+class Verifier(TokenVerifier):
+    async def verify_token(self, token: str):
+        def verify():
+            try:
+                key = JWKS.get_signing_key_from_jwt(token).key
+                claims = jwt.decode(token, key, algorithms=["RS256"], audience=RESOURCE, issuer=ISSUER,
+                                    options={"require":["exp","iat","iss","aud","sub"]})
+                client = claims.get("client_id") or claims.get("azp")
+                scopes = claims.get("scope", "")
+                if not isinstance(scopes, str) or claims["sub"] != OWNER or client != CLIENT or SCOPE not in scopes.split():
+                    return None
+                return AccessToken(token=token, client_id=client, scopes=scopes.split(),
+                                   expires_at=int(claims["exp"]), resource=RESOURCE)
+            except Exception:
+                return None
+        return await asyncio.to_thread(verify)
+
+
+mcp = FastMCP("Fluxo de Caixa RF", host="0.0.0.0", port=int(os.environ.get("PORT","8000")),
+              stateless_http=True, json_response=True,
+              token_verifier=Verifier(),
+              auth=AuthSettings(issuer_url=AnyHttpUrl(ISSUER),
+                                resource_server_url=AnyHttpUrl(RESOURCE),
+                                required_scopes=[SCOPE]))
+
+
+@mcp.tool()
+def listar_categorias() -> list[str]:
+    """Lista categorias já cadastradas; não invente categorias."""
+    return flow.categories()
+
+
+@mcp.tool()
+def consultar_lancamentos(inicio: str, fim: str, tipo: str | None = None,
+                         somente_pendentes: bool = False, descricao: str = "", limite: int = 50) -> dict:
+    """Consulta receitas e despesas por vencimento (AAAA-MM-DD), categoria e status retornados."""
+    return flow.search(inicio, fim, tipo, somente_pendentes, descricao, limite)
+
+
+@mcp.tool()
+def consultar_saldo(ate: str) -> dict:
+    """Saldo consolidado até hoje e projeção até a data informada (AAAA-MM-DD), incluindo atrasados."""
+    return flow.balance(ate)
+
+
+@mcp.tool()
+def preparar_lancamento(descricao: str, valor: float, vencimento: str, tipo: str, categoria: str) -> dict:
+    """Prepara receita ou despesa, sem gravar. Mostre todos os dados ao usuário e aguarde confirmação explícita em nova mensagem. Datas de hoje/passadas consolidam, futuras projetam."""
+    return flow.prepare(OWNER, descricao, valor, vencimento, tipo, categoria)
+
+
+@mcp.tool()
+def confirmar_lancamento(id_confirmacao: str, confirmado_pelo_usuario: bool) -> dict:
+    """Grava somente após confirmação explícita do usuário, nunca no mesmo turno da preparação. Não tente de novo após resultado incerto. Não realiza transferências bancárias."""
+    return flow.confirm(OWNER, id_confirmacao, confirmado_pelo_usuario)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="streamable-http")
