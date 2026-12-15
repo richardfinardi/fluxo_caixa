@@ -1,13 +1,15 @@
-# Muse - Cloudflare Workers (Free)
-Homologação pública exclusivamente com dados fictícios. Não contém credenciais, acesso ao Google Apps Script, nem operações de gravação. Não usar como produção.
+# Fluxo de Caixa RF / Muse - Cloudflare Workers Free
 
-## Deploy no plano Workers Free
-No painel Cloudflare existente, Workers & Pages > Create application > Import a repository. Autorize somente richardfinardi/fluxo_caixa. Escolha branch integracao-muse-mcp; nome do Worker fluxo-caixa-muse; diretório raiz muse_cloudflare; build command npm install; deploy command npx wrangler deploy. Não selecionar planos pagos. O painel fornece o domínio workers.dev; use /health para teste e /mcp para o cliente.
+Versão 0.3.0: consultas reais por MCP. Não há ferramentas de gravação. O Worker utiliza exclusivamente obterDadosIniciais do backend já usado pelo aplicativo; o endpoint é localizado durante npm install a partir de index.html, sem imprimi-lo. Nenhum token no repositório.
 
-Build local/CI: npm install; npm run check; npm run build.
-A documentação oficial do handler está em https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/ . O Free tem limite de 100 mil requisições/dia e 10 ms de CPU por invocação; é necessário validar o consumo e compatibilidade em homologação. Não requer volume, KV, D1 ou Durable Object nessa etapa.
+## Configuração obrigatória
+Worker fluxo-caixa-muse > Settings > Variables and secrets > Add > Secret.
+Nome MUSE_TOKEN, valor aleatório de 32 bytes em hexadecimal (64 caracteres). Não utilizar token do GitHub ou Cloudflare. Registrar o mesmo valor no cliente MCP como Authorization: Bearer <token>. Sem segredo configurado, sem token ou com token inválido, /mcp retorna 401. /health é público e informa apenas a configuração, sem dados privados. Após o novo deploy, consultar /health e testar /mcp sem token (401), depois autenticar o Muse e comparar com o aplicativo.
 
-Antes de usar dados reais, implementar OAuth com autorização do proprietário, endpoint protegido no Apps Script e aprovação independente para gravações; teste de integração com Muse obrigatório. Não habilitar produção apenas alterando variáveis. Não disponibilizar tokens no GitHub.
+## Deploy
+Branch integracao-muse-mcp, root directory /muse_cloudflare, build npm install, deploy npx wrangler deploy. npm install executa postinstall para gerar src/backend.generated.js, ignorado no Git. CI: npm test, npm run build. A pasta não está na main. O plano Free tem limites de consumo; não contratar plano pago.
 
-## Primeiro deploy
-A pasta muse_cloudflare existe somente na branch integracao-muse-mcp. Em Settings > Builds, selecione e salve essa branch como Production branch. Não repita um build antigo da main: ele falhará com root directory not found. Um novo push nesta branch dispara o build configurado, desde que a instalação GitHub esteja autorizada e builds estejam habilitados. Confirme a branch e o SHA do novo build antes de testar /health.
+## Limitações
+- Consultas reais: saldo consolidado e projeção por data, lançamentos por intervalo e filtros, categorias. Não é saldo bancário. A regra exclui despesas pagas no cartão e inclui pendências vencidas, como o cockpit padrão.
+- O backend existente obterDadosIniciais pode realizar as sincronizações normais do aplicativo. O código legado doPost não valida identidade no método examinado; o token protege este Worker, não resolve a segurança do endpoint antigo. Revisar a proteção do backend separadamente.
+- Não habilitar gravações sem idempotência persistente no backend, aprovação explícita e teste isolado. Nenhum segredo ou dado financeiro real é usado no CI.
