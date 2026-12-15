@@ -29,13 +29,14 @@ def https(name):
     return value
 
 
-ISSUER = https("MUSE_OAUTH_ISSUER")
+PUBLIC_DEMO = os.environ.get("MUSE_PUBLIC_DEMO") == "true"
+ISSUER = None if PUBLIC_DEMO else https("MUSE_OAUTH_ISSUER")
 RESOURCE = https("MUSE_RESOURCE_URL")
 if urlparse(RESOURCE).path != "/mcp":
     raise RuntimeError("MUSE_RESOURCE_URL deve terminar em /mcp")
-JWKS = PyJWKClient(https("MUSE_OAUTH_JWKS_URL"), timeout=10)
-OWNER = require("MUSE_OWNER_SUB")
-CLIENT = require("MUSE_OAUTH_CLIENT_ID")
+JWKS = None if PUBLIC_DEMO else PyJWKClient(https("MUSE_OAUTH_JWKS_URL"), timeout=10)
+OWNER = "public-demo" if PUBLIC_DEMO else require("MUSE_OWNER_SUB")
+CLIENT = None if PUBLIC_DEMO else require("MUSE_OAUTH_CLIENT_ID")
 SCOPE = "fluxo"
 class DemoBackend:
     """Dados artificiais, sem conexão com Apps Script."""
@@ -75,8 +76,8 @@ class Verifier(TokenVerifier):
 
 mcp = FastMCP("Fluxo de Caixa RF", host="0.0.0.0", port=int(os.environ.get("PORT","8000")),
               stateless_http=True, json_response=True,
-              token_verifier=Verifier(),
-              auth=AuthSettings(issuer_url=AnyHttpUrl(ISSUER),
+              token_verifier=None if PUBLIC_DEMO else Verifier(),
+              auth=None if PUBLIC_DEMO else AuthSettings(issuer_url=AnyHttpUrl(ISSUER),
                                 resource_server_url=AnyHttpUrl(RESOURCE),
                                 required_scopes=[SCOPE]))
 
@@ -105,16 +106,19 @@ def consultar_saldo(ate: str) -> dict:
     return flow.balance(ate)
 
 
-@mcp.tool()
 def preparar_lancamento(descricao: str, valor: float, vencimento: str, tipo: str, categoria: str) -> dict:
     """Prepara receita ou despesa, sem gravar. Mostre todos os dados ao usuário e aguarde confirmação explícita em nova mensagem. Datas de hoje/passadas consolidam, futuras projetam."""
     return flow.prepare(OWNER, descricao, valor, vencimento, tipo, categoria)
 
 
-@mcp.tool()
 def confirmar_lancamento(id_confirmacao: str, confirmado_pelo_usuario: bool) -> dict:
     """Grava somente após confirmação explícita do usuário, nunca no mesmo turno da preparação. Não tente de novo após resultado incerto. Não realiza transferências bancárias."""
     return flow.confirm(OWNER, id_confirmacao, confirmado_pelo_usuario)
+
+
+if not PUBLIC_DEMO:
+    mcp.tool()(preparar_lancamento)
+    mcp.tool()(confirmar_lancamento)
 
 
 if __name__ == "__main__":
