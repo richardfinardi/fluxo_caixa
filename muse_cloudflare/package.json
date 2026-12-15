@@ -6,7 +6,9 @@
   "scripts": {
     "check": "node --check src/index.js",
     "build": "wrangler deploy --dry-run",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "postinstall": "node scripts/prepare-backend.js",
+    "test": "node --test src/*.test.js"
   },
   "dependencies": {
     "agents": "0.36.3",
