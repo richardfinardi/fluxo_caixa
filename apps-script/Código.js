@@ -88,6 +88,13 @@ function doPost(e) {
     }
 
     if (argumentos && argumentos.museRevisao) validarRevisaoMuseV1_(nomeFuncao, argumentos);
+    if (dadosRecebidos.museGestaoRevisao) {
+      if (somenteLeitura || !lock) throw new Error("Operação de gestão inválida.");
+      var revGestao = dadosRecebidos.museGestaoRevisao;
+      var novoPlano = musePlanoGestaoV2_(revGestao.pedido);
+      if (novoPlano.funcao !== nomeFuncao || JSON.stringify(novoPlano.args) !== JSON.stringify(argumentos) ||
+          novoPlano.selo !== revGestao.selo) throw new Error("Dados ou efeitos mudaram; solicite nova aprovação.");
+    }
     var resultado;
     if (Array.isArray(argumentos)) resultado = this[nomeFuncao].apply(null, argumentos);
     else if (argumentos !== null && argumentos !== undefined) resultado = this[nomeFuncao](argumentos);
@@ -355,11 +362,15 @@ function sincronizarPrevisoesHorasPendentesV514_() {
   });
 }
 
-function obterDadosIniciais() {
-  garantirEstruturaV58_();
-  // Não sincroniza durante o retorno de outra gravação já bloqueada.
-  if (!BLOQUEIO_CALENDAR_EXTERNAMENTE_) verificarCalendarAutomaticoV605_(false);
-  sincronizarPrevisoesHorasPendentesV514_();
+function obterDadosIniciais(opcoes) {
+  if (opcoes && opcoes.museGestao === "PREPARAR") return musePlanoGestaoV2_(opcoes.pedido);
+  if (opcoes && opcoes.museGestao === "CONSULTAR") return museConsultaGestaoV2_(opcoes);
+  var apenasConsulta = !!(opcoes && opcoes.somenteConsultaMuse);
+  if (!apenasConsulta) {
+    garantirEstruturaV58_();
+    if (!BLOQUEIO_CALENDAR_EXTERNAMENTE_) verificarCalendarAutomaticoV605_(false);
+    sincronizarPrevisoesHorasPendentesV514_();
+  }
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheetLancamentos = ss.getSheetByName("Lancamentos");
   var sheetRegras = ss.getSheetByName("RegrasClientes");
@@ -434,7 +445,7 @@ function obterDadosIniciais() {
       });
     }
   }
-  return { versao: VERSAO_SISTEMA, lancamentos: lancamentos, regras: regras, categorias: categorias, condicoes: condicoes, recorrenciasConfig: recorrenciasConfig, agendaSync: statusCalendarAutomaticoV605_() };
+  return { versao: VERSAO_SISTEMA, museGestaoVersao: 2, lancamentos: lancamentos, regras: regras, categorias: categorias, condicoes: condicoes, recorrenciasConfig: recorrenciasConfig, agendaSync: statusCalendarAutomaticoV605_() };
 }
 
 function hojeIso_() {
@@ -5439,4 +5450,140 @@ function validarRevisaoMuseV1_(funcao, args) {
     if (!cats.some(function(x){return String(x[0]||"").trim()===args.categoria;})) throw new Error("Categoria mudou; solicite nova aprovação.");
   }
   args.lembrar=false;
+}
+
+/* Muse 0.5: prepara as operações existentes sem escrever. O backend recalcula
+   o plano sob o lock de doPost antes de aplicar a confirmação. */
+function museGestaoHashV2_(x) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(x), Utilities.Charset.UTF_8));
+}
+function museConsultaGestaoV2_(opcoes) {
+  var sec = String(opcoes.secao || "");
+  var d;
+  if (sec === "BANCO") {
+    var b = saldoBancoPluggyV513_();
+    return {museGestaoVersao:2,contas:b.contas.map(function(c){return {conta:c.conta,nome:c.nome,saldo:c.saldo};}),total:b.total,observacao:"Últimos dados disponibilizados pela Pluggy, não força sincronização."};
+  }
+  if (sec === "CARTOES") {
+    var c = obterCartaoCreditoV513();
+    return {museGestaoVersao:2,cartoes:c.cartoes.map(function(x){return {conta:x.conta,accountId:x.accountId,nome:x.nome,saldoFatura:x.saldoFatura,limiteDisponivel:x.limiteDisponivel,limiteTotal:x.limiteTotal,vencimento:x.vencimento,fechamento:x.fechamento,atualizadoEm:x.atualizadoEm};}),resumo:c.resumo,movimentos:c.movimentos};
+  }
+  if (sec === "PREVISOES_CARTAO") return {museGestaoVersao:2,registros:obterPrevisoesCartaoV604()};
+  if (sec === "HORAS") return {museGestaoVersao:2,registros:obterRelatoriosHoras().relatorios};
+  if (sec === "REGRAS_BANCO") return {museGestaoVersao:2,registros:lerRegrasConciliacaoV59_()};
+  if (sec === "LANCAMENTOS_CONCILIAVEIS") return {museGestaoVersao:2,registros:obterLancamentosDisponiveisConciliacaoV601()};
+  d=obterDadosIniciais({somenteConsultaMuse:true});
+  var map={CLIENTES:"regras",CATEGORIAS:"categorias",CONDICOES:"condicoes",RECORRENCIAS:"recorrenciasConfig"};
+  if (!Object.prototype.hasOwnProperty.call(map,sec)) throw new Error("Consulta inválida.");
+  return {museGestaoVersao:2,registros:d[map[sec]]};
+}
+function musePlanoGestaoV2_(pedido) {
+  pedido=pedido||{};
+  var a=String(pedido.acao||""), p=pedido.dados||{}, d=obterDadosIniciais({somenteConsultaMuse:true});
+  var ss=SpreadsheetApp.getActiveSpreadsheet(), fn,args,antes=null,depois=null,efeito="",estado=null, chave="";
+  function err(m){throw new Error(m);}
+  function txt(v,lim){if(typeof v!=="string"||!v.trim()||v.trim().length>(lim||160)||/^[=+@-]|[<>\x00-\x1f\x7f]/.test(v.trim()))err("Texto obrigatório ou inválido.");return v.trim();}
+  function date(v){if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v)||isoData_(new Date(v+"T12:00:00"))!==v)err("Data inválida (AAAA-MM-DD).");return v;}
+  function money(v){if(typeof v!=="number"||!Number.isFinite(v)||v<=0||v>100000000||Math.abs(v-Math.round(v*100)/100)>1e-9)err("Valor positivo com até 2 decimais.");return v;}
+  function integer(v,min,max){if(!Number.isInteger(v)||v<min||v>max)err("Número inteiro fora do intervalo.");return v;}
+  function norm(x){return normalizarTextoConciliacao_(x);}
+  function en(v,arr){if(arr.indexOf(v)<0)err("Opção inválida: "+v);return v;}
+  function find(arr,id,key){if(typeof id!=="string"&&!Number.isSafeInteger(id))err("Informe ID exato.");var r=arr.filter(function(x){return String(x[key||"id"])===String(id);});if(r.length!==1)err("Registro inexistente ou ambíguo.");return r[0];}
+  function cat(v){var t=txt(v);var c=d.categorias.filter(function(x){return norm(x.nome)===norm(t);});if(c.length!==1)err("Categoria inexistente ou ambígua.");return c[0].nome;}
+  function sameName(arr,key,value,except){return arr.some(function(x){return String(x.id)!==String(except||"")&&norm(x[key])===norm(value);});}
+  function lanc(id,allowConsolidado){
+    var l=find(d.lancamentos,id);
+    var sh=ss.getSheetByName("Lancamentos"),row=encontrarLinhaPorId_(sh,l.id,COL_LANC_ID);
+    var r=sh.getRange(row,1,1,18).getValues()[0];
+    var st=norm(l.status);
+    if(r[15]||st==="PAGO NO CARTAO"||(!allowConsolidado&&st==="CONSOLIDADO")||["HORAS","CARTAO_PLUGGY","BANCO","BANCO_DIFERENCA"].indexOf(l.origem)>=0)err("Lançamento vinculado/liquidado ou de módulo especial; use o procedimento específico.");
+    return {l:l,row:r};
+  }
+  function clock(v){if(typeof v!=="string"||!/^([01]\d|2[0-3]):[0-5]\d$/.test(v))err("Hora inválida HH:MM.");return v;}
+  function report(id){
+    var r=find(obterRelatoriosHoras().relatorios,id);
+    if(r.lancamentoId){var sh=ss.getSheetByName("Lancamentos");var n=encontrarLinhaPorId_(sh,r.lancamentoId,COL_LANC_ID);if(n<2)err("Previsão de horas ausente.");var row=sh.getRange(n,1,1,18).getValues()[0];if(row[15]||["CONSOLIDADO","PAGO NO CARTAO"].indexOf(norm(row[5]))>=0)err("Relatório possui previsão liquidada/vinculada.");return {rel:r,linha:row};}
+    return {rel:r,linha:null};
+  }
+  if(["EDITAR_LANCAMENTO","ADIAR","BAIXAR","EXCLUIR_LANCAMENTO","MARCAR_EM_ABERTO"].indexOf(a)>=0){
+    var v=lanc(p.id,false),l=v.l;antes=l;estado=v.row;chave="lanc:"+l.id;
+    if(a==="EDITAR_LANCAMENTO"){
+      var n={id:l.id,data:p.data===undefined?l.data:date(p.data),descricao:p.descricao===undefined?l.descricao:txt(p.descricao),valor:p.valor===undefined?l.valor:money(p.valor),tipo:p.tipo===undefined?l.tipo:en(p.tipo,["Receita","Despesa"]),categoria:p.categoria===undefined?l.categoria:cat(p.categoria),recorrenciaId:l.recorrenciaId};
+      fn=l.recorrenciaId?"atualizarLancamentoAvancado":"atualizarLancamentoBackend";args=l.recorrenciaId?[n,"unico"]:n;depois=n;efeito="Altera somente este lançamento; mantém o status atual.";
+    }else if(a==="ADIAR"||a==="MARCAR_EM_ABERTO"){
+      var nova=a==="ADIAR"?date(p.data):"";fn="marcarEmAbertoBackend";args=[l.id,nova];depois={data:nova||l.data,status:"Em Aberto"};efeito="Mantém em aberto sem registrar pagamento.";
+    }else if(a==="BAIXAR"){
+      fn="liquidarLancamentoBackend";args=l.id;depois={data:hojeIso_(),status:"Consolidado",valor:l.valor};efeito="Registra baixa contábil hoje; não movimenta dinheiro. Confirme que o valor já foi pago/recebido.";
+    }else{
+      if(l.origem==="CALENDAR")err("Exclusão de título da agenda deve ser tratada na origem; não excluir pelo Muse.");
+      fn="excluirLancamentoAvancado";args=[l.id,"unico",l.recorrenciaId||"",l.data];efeito="Exclui permanentemente apenas este lançamento.";
+    }
+  }else if(a==="CRIAR_CATEGORIA"){
+    var nome=txt(p.nome);if(sameName(d.categorias,"nome",nome))err("Categoria já existe.");fn="salvarCategoria";args={nome:nome};depois=args;chave="categoria:"+norm(nome);estado=d.categorias;efeito="Cria categoria.";
+  }else if(a==="EXCLUIR_CATEGORIA"){
+    var c=find(d.categorias,p.id);if(d.lancamentos.some(function(l){return norm(l.categoria)===norm(c.nome);})||d.recorrenciasConfig.some(function(r){return norm(r.categoria)===norm(c.nome);})||obterRelatoriosHoras().relatorios.some(function(r){return norm(r.categoria)===norm(c.nome);})||lerRegrasConciliacaoV59_().some(function(r){return norm(r.categoria)===norm(c.nome);}))err("Categoria em uso.");
+    fn="excluirLinha";args=["Categorias",c.id];antes=c;estado=c;chave="categoria:"+norm(c.nome);efeito="Exclui categoria sem uso identificado.";
+  }else if(a==="CRIAR_RECORRENCIA"){
+    var freq=en(p.frequencia,["Semanal","Mensal"]),term=en(p.tipoTermino,["nunca","data","ocorrencias"]);
+    var ini=date(p.dataInicio),vt=term==="data"?date(p.valorTermino):term==="ocorrencias"?integer(p.valorTermino,1,120):"";
+    if(ini<hojeIso_()||(term==="data"&&vt<ini))err("Início futuro/hoje e término válido obrigatórios.");
+    args={descricao:txt(p.descricao),valor:money(p.valor),tipo:en(p.tipo,["Receita","Despesa"]),categoria:cat(p.categoria),frequencia:freq,diaAlvo:integer(p.diaAlvo,1,freq==="Semanal"?7:31),dataInicio:ini,tipoTermino:term,valorTermino:vt};
+    if(d.recorrenciasConfig.some(function(r){return norm(r.descricao)===norm(args.descricao)&&r.tipo===args.tipo;}))err("Já existe recorrência com esta descrição e tipo.");
+    fn="salvarContasRecorrentesMaster";depois=args;estado=d.recorrenciasConfig;chave="rec:"+norm(args.descricao);efeito="Cria série e suas previsões conforme calendário do app (sem término: horizonte de 180 dias).";
+  }else if(a==="CANCELAR_RECORRENCIA"){
+    var rec=find(d.recorrenciasConfig,p.id,"idSerie"),corte=date(p.data);if(corte<hojeIso_())err("Corte não pode ser passado.");
+    var parcelas=d.lancamentos.filter(function(l){return l.recorrenciaId===rec.idSerie&&l.data>=corte;});
+    if(!parcelas.length)err("Nenhuma parcela futura para cancelar.");
+    parcelas.forEach(function(l){lanc(l.id,false);});
+    fn="excluirLancamentoAvancado";args=[parcelas[0].id,"posteriores",rec.idSerie,corte];antes={recorrencia:rec,parcelas:parcelas};estado=antes;chave="rec:"+norm(rec.descricao);efeito="Cancela a série, remove as parcelas a partir do corte e exclui a configuração da recorrência.";
+  }else if(a==="CRIAR_CLIENTE"||a==="EDITAR_CLIENTE"){
+    var cl=a==="EDITAR_CLIENTE"?find(d.regras,p.id):null;
+    var get=function(k){return p[k]!==undefined?p[k]:cl?cl[k]:undefined;};
+    var cliente=txt(get("cliente"));if(sameName(d.regras,"cliente",cliente,cl&&cl.id))err("Nome de cliente já cadastrado.");
+    var cond=txt(get("condicaoNome"));if(!d.condicoes.some(function(c){return c.nome===cond;}))err("Condição de pagamento inexistente.");
+    var nv=get("novoValor"),dv=get("dataVigor"),cf=get("condicaoFutura"),ic=get("inicioCondicaoFutura");
+    if(!!nv!==!!dv||!!cf!==!!ic)err("Informe valor/condição futura junto com a vigência.");
+    if(cf&&!d.condicoes.some(function(c){return c.nome===cf;}))err("Condição futura inexistente.");
+    args={cliente:cliente,valorVisita:money(get("valorVisita")),condicaoNome:cond,modalidadeCobranca:en(get("modalidadeCobranca"),["VISITA","HORA","FIXO_MENSAL"]),novoValor:nv?money(nv):"",dataVigor:dv?date(dv):"",condicaoFutura:cf?txt(cf):"",inicioCondicaoFutura:ic?date(ic):""};
+    if(cl)args.id=cl.id;
+    validarClienteFixoV606_(args,normalizarCondicaoFutura_(args),args.modalidadeCobranca);
+    fn=cl?"atualizarClienteBackend":"salvarRegra";antes=cl;depois=args;estado={clientes:d.regras,condicoes:d.condicoes,agenda:d.lancamentos.filter(function(l){return l.origem==="CALENDAR";})};chave="cliente:"+norm(cl?cl.cliente:cliente);efeito="Salva cadastro e recalcula previsões vinculadas ao calendário pelo procedimento existente.";
+  }else if(a==="CRIAR_CONDICAO"){
+    var nomeC=txt(p.nome),per=en(p.periodo,["Semanal","Mensal","Diario","Diário"]);
+    if(sameName(d.condicoes,"nome",nomeC))err("Condição já existe.");
+    var modo=en(p.modoPagamento,["PADRAO","ANTECIPADO"]),dia=String(p.diaPagamento||"");
+    if(!/^\d{1,2}(,\d{1,2})?$/.test(dia))err("Dia de pagamento inválido.");
+    if(per==="Semanal"&&!/^[0-6]$/.test(dia))err("Semanal: 0=domingo a 6=sábado.");
+    if(per==="Mensal"&&dia.split(",").some(function(x){return Number(x)<1||Number(x)>31;}))err("Mensal: dias 1 a 31.");
+    args={nome:nomeC,periodo:per,diaCorte:integer(p.diaCorte,per==="Semanal"?0:1,per==="Semanal"?6:31),mesDeslocamento:integer(p.mesDeslocamento,0,24),diaPagamento:dia,modoPagamento:modo};fn="salvarCondicaoPagamento";depois=args;estado=d.condicoes;chave="condicao:"+norm(nomeC);efeito="Cria condição de pagamento; não modifica clientes existentes.";
+  }else if(a==="CRIAR_RELATORIO_HORAS"||a==="EDITAR_RELATORIO_HORAS"){
+    var rr=a==="EDITAR_RELATORIO_HORAS"?report(p.id):null,old=rr&&rr.rel;
+    var g=function(k){return p[k]!==undefined?p[k]:old?old[k]:undefined;};
+    var clienteH=txt(g("cliente"));if(!d.regras.some(function(c){return c.cliente===clienteH;}))err("Cliente não cadastrado.");
+    args={cliente:clienteH,periodoInicio:date(g("periodoInicio")),periodoFim:date(g("periodoFim")),vencimento:date(g("vencimento")),valorHora:money(g("valorHora")),categoria:cat(g("categoria"))};
+    if(args.periodoFim<args.periodoInicio)err("Período inválido.");
+    if(old){if(old.horas.some(function(h){return h.data<args.periodoInicio||h.data>args.periodoFim;}))err("Período excluiria horas existentes.");args.id=old.id;}
+    if(obterRelatoriosHoras().relatorios.some(function(r){return String(r.id)!==String(args.id||"")&&r.cliente===clienteH&&r.periodoInicio===args.periodoInicio&&r.periodoFim===args.periodoFim;}))err("Já existe relatório para cliente/período.");
+    fn="salvarRelatorioHoras";antes=old;depois=args;estado=rr||obterRelatoriosHoras().relatorios;chave="rel:"+String(old?old.id:clienteH+"|"+args.periodoInicio);efeito="Salva relatório e, se já houver horas, recalcula a receita prevista.";
+  }else if(a==="ADICIONAR_HORAS"||a==="EXCLUIR_HORAS"){
+    var re=report(p.id),rel=re.rel;antes=rel;estado=re;chave="rel:"+rel.id;
+    if(a==="ADICIONAR_HORAS"){
+      var dt=date(p.data),ent=clock(p.horaEntrada),sai=clock(p.horaSaida),h=horasEntreV514_(ent,sai);
+      if(dt<rel.periodoInicio||dt>rel.periodoFim||rel.horas.some(function(x){return x.data===dt&&ent<x.horaSaida&&sai>x.horaEntrada;}))err("Data fora do relatório ou intervalo sobreposto.");
+      args={idRelatorio:rel.id,data:dt,horaEntrada:ent,horaSaida:sai,observacao:p.observacao?txt(p.observacao,300):""};fn="salvarHoraRelatorio";depois={hora:args,totalHoras:Math.round((rel.totalHoras+h)*100)/100,valorPrevisto:Math.round((rel.totalHoras+h)*rel.valorHora*100)/100};
+    }else{
+      var hora=find(rel.horas,p.idHora);args=hora.id;fn="excluirHoraRelatorio";depois={horaRemovida:hora,totalHoras:Math.round((rel.totalHoras-hora.totalHoras)*100)/100,valorPrevisto:Math.round((rel.totalHoras-hora.totalHoras)*rel.valorHora*100)/100};
+    }
+    efeito="Altera apontamentos e recalcula a previsão de receita vinculada.";
+  }else if(a==="IGNORAR_MOVIMENTO"){
+    var m=encontrarMovimentoBancoLinhaV510_(txt(p.id_movimento));validarMovimentoNovoV510_(m);antes={idPluggy:m.idPluggy,conta:m.conta,data:m.data,descricao:m.descricao,valor:m.valor,statusBanco:m.statusBanco,statusConciliacao:m.statusConciliacao};estado=antes;fn="ignorarMovimentoBancoV510";args=m.idPluggy;chave="banco:"+m.idPluggy;efeito="Marca movimento ignorado; não cria lançamento.";
+  }else if(a==="CONCILIAR_COMPRA_CARTAO"){
+    var mov=lerMovimentosCartaoV513_().filter(function(x){return x.idPluggy===p.id_movimento;})[0];
+    if(!mov||!compraConciliavelCartaoV604_(mov)||mapaConciliacaoCartaoV604_()[mov.idPluggy])err("Compra indisponível.");
+    var alvo=find(obterPrevisoesCartaoV604(),p.id);var cb=Math.round(Math.abs(mov.valor)*100),cp=Math.round(alvo.valor*100);
+    if(cb!==cp&&Number(mov.totalParcelas)>1)err("Compra parcelada exige valor da parcela.");
+    fn="conciliarCompraCartaoV604";args={idPluggy:mov.idPluggy,idLancamento:String(alvo.id),valorPrevistoCentavos:cp,valorCompraCentavos:cb,confirmarDiferenca:cb!==cp};antes={compra:mov,previsao:alvo};depois={status:"Pago no cartao",diferenca:(cb-cp)/100};estado=antes;chave="cartao:"+mov.idPluggy;efeito="Vincula compra à previsão; não lança saída bancária.";
+  }else err("Ação não disponível.");
+  var previa={acao:a,antes:antes,depois:depois,efeito:efeito};
+  return {museGestaoVersao:2,funcao:fn,args:args,chave:chave,previa:previa,selo:museGestaoHashV2_([a,args,estado,previa])};
 }
