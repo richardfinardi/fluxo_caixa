@@ -1,0 +1,25 @@
+name: Muse MCP - testes isolados
+on:
+  push:
+    branches: [integracao-muse-mcp]
+    paths:
+      - 'muse_mcp/**'
+      - '.github/workflows/muse-mcp-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: muse_mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q .
+      - run: python -m unittest -v test_flow
