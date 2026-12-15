@@ -3368,14 +3368,18 @@ function detectarTransferenciasInternasV59_(movimentos) {
         conta: b.conta,
         data: b.data,
         valor: b.valor,
-        descricao: b.descricao
+        descricao: b.descricao,
+        statusBanco: b.statusBanco,
+        statusConciliacao: b.statusConciliacao
       };
       paresPorId[b.idPluggy] = {
         idPluggy: a.idPluggy,
         conta: a.conta,
         data: a.data,
         valor: a.valor,
-        descricao: a.descricao
+        descricao: a.descricao,
+        statusBanco: a.statusBanco,
+        statusConciliacao: a.statusConciliacao
       };
       break;
     }
@@ -5413,7 +5417,7 @@ function validarRevisaoMuseV1_(funcao, args) {
       if (String(atual[k] || "") !== String(esperado[k] || "")) throw new Error("Movimento mudou; solicite nova aprovação.");
     });
     if (Math.round(Number(atual.valor)*100) !== Math.round(Number(esperado.valor)*100)) throw new Error("Valor bancário mudou; solicite nova aprovação.");
-    if (normalizarTextoConciliacao_(atual.statusBanco) === "PENDING") throw new Error("Movimento bancário ainda pendente.");
+    if (/PENDING|PROCESSING|SCHEDULED|CANCEL|FAILED|REJECT|PENDENTE/.test(normalizarTextoConciliacao_(atual.statusBanco))) throw new Error("Movimento bancário ainda pendente ou inválido.");
     return atual;
   }
   var mov=confereMovimento(rev.movimento,args.idPluggy);
