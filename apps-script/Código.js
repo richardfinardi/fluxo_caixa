@@ -75,7 +75,8 @@ function doPost(e) {
       salvarHoraRelatorio: true,
       excluirHoraRelatorio: true,
       sincronizarPrevisaoRelatorioHoras: true,
-      gerarPdfRelatorioHoras: true
+      gerarPdfRelatorioHoras: true,
+      museAplicarComplementoV3: true
     };
     if (!permitidas[nomeFuncao]) throw new Error("Função não permitida: " + nomeFuncao);
     if (typeof this[nomeFuncao] !== "function") throw new Error("Função não encontrada: " + nomeFuncao);
@@ -88,6 +89,7 @@ function doPost(e) {
     }
 
     if (argumentos && argumentos.museRevisao) validarRevisaoMuseV1_(nomeFuncao, argumentos);
+    if (nomeFuncao === "museAplicarComplementoV3" && !dadosRecebidos.museGestaoRevisao) throw new Error("Prévia obrigatória.");
     if (dadosRecebidos.museGestaoRevisao) {
       if (somenteLeitura || !lock) throw new Error("Operação de gestão inválida.");
       var revGestao = dadosRecebidos.museGestaoRevisao;
@@ -5518,6 +5520,8 @@ function musePlanoGestaoV2_(pedido) {
       if(l.origem==="CALENDAR")err("Exclusão de título da agenda deve ser tratada na origem; não excluir pelo Muse.");
       fn="excluirLancamentoAvancado";args=[l.id,"unico",l.recorrenciaId||"",l.data];efeito="Exclui permanentemente apenas este lançamento.";
     }
+  }else if(["RENOMEAR_CATEGORIA","EDITAR_RECORRENCIA","CRIAR_REGRA_BANCO","DESATIVAR_REGRA_BANCO"].indexOf(a)>=0){
+    return musePlanoComplementoV3_(pedido,d);
   }else if(a==="CRIAR_CATEGORIA"){
     var nome=txt(p.nome);if(sameName(d.categorias,"nome",nome))err("Categoria já existe.");fn="salvarCategoria";args={nome:nome};depois=args;chave="categoria:"+norm(nome);estado=d.categorias;efeito="Cria categoria.";
   }else if(a==="EXCLUIR_CATEGORIA"){
@@ -5628,4 +5632,96 @@ function musePlanoGestaoV2_(pedido) {
   }else err("Ação não disponível.");
   var previa={acao:a,antes:antes,depois:depois,efeito:efeito};
   return {museGestaoVersao:2,funcao:fn,args:args,chave:chave,previa:previa,selo:museGestaoHashV2_([a,args,estado,previa])};
+}
+
+/* Complementos de gestão: plano restrito, confirmação e revalidação pelo
+   doPost. Não modifica lançamentos liquidados em edição de recorrência. */
+function musePlanoComplementoV3_(pedido,d) {
+  var a=pedido.acao,p=pedido.dados||{},ss=SpreadsheetApp.getActiveSpreadsheet();
+  var antes=null,depois=null,efeito="",chave="",dados=[],estado=[];
+  function fail(m){throw new Error(m);}
+  function norm(v){return normalizarTextoConciliacao_(v);}
+  function txt(v){if(typeof v!=="string"||!v.trim()||v.trim().length>160||/^[=+@-]|[<>\x00-\x1f\x7f]/.test(v.trim()))fail("Texto inválido.");return v.trim();}
+  function find(xs,id,k){var r=xs.filter(function(x){return String(x[k||"id"])===String(id);});if(r.length!==1)fail("Registro inexistente ou ambíguo.");return r[0];}
+  function cat(v){var r=d.categorias.filter(function(x){return norm(x.nome)===norm(txt(v));});if(r.length!==1)fail("Categoria inexistente ou ambígua.");return r[0].nome;}
+  function rows(sheet,n){var sh=ss.getSheetByName(sheet);return sh&&sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,n).getValues():[];}
+  function add(sheet,row,col,old,val){dados.push({sheet:sheet,row:row,col:col,old:old,val:val});}
+  if(a==="RENOMEAR_CATEGORIA"){
+    var c=find(d.categorias,p.id),novo=txt(p.nome);
+    if(["CARTAO","CONSULTORIA","EMPRESA","IMPOSTOS","SEM CATEGORIA"].indexOf(norm(c.nome))>=0)fail("Categoria de sistema protegida.");
+    if(d.categorias.some(function(x){return String(x.id)!==String(c.id)&&norm(x.nome)===norm(novo);}))fail("Nome já utilizado.");
+    if(novo===c.nome)fail("Nenhuma alteração.");
+    var specs=[["Categorias",1,2],["Lancamentos",5,18],["RecorrenciasConfig",5,10],["RelatoriosHoras",7,10],["RegrasConciliacao",6,9]];
+    var cont={};
+    specs.forEach(function(spec){
+      rows(spec[0],spec[2]).forEach(function(r,i){
+        if(norm(r[spec[1]-1])===norm(c.nome)){
+          add(spec[0],i+2,spec[1],r[spec[1]-1],novo);cont[spec[0]]=(cont[spec[0]]||0)+1;estado.push([spec[0],i+2,r]);
+        }
+      });
+    });
+    if(cont.Categorias!==1)fail("Cadastro de categoria ambíguo.");
+    antes={categoria:c.nome,id:c.id};depois={categoria:novo,registros_afetados:cont};efeito="Renomeia categoria e suas referências nos cinco cadastros conhecidos, inclusive histórico. Não altera valores ou datas.";chave="categoria:"+norm(c.nome);
+  }else if(a==="EDITAR_RECORRENCIA"){
+    var rec=find(d.recorrenciasConfig,p.id,"idSerie");
+    var n={descricao:p.descricao===undefined?rec.descricao:txt(p.descricao),valor:p.valor===undefined?rec.valor:p.valor,categoria:p.categoria===undefined?rec.categoria:cat(p.categoria)};
+    if(typeof n.valor!=="number"||!Number.isFinite(n.valor)||n.valor<=0||n.valor>100000000||Math.abs(n.valor-Math.round(n.valor*100)/100)>1e-9)fail("Valor inválido.");
+    if(p.data!==undefined||p.dataInicio!==undefined||p.diaAlvo!==undefined||p.frequencia!==undefined||p.tipo!==undefined||p.tipoTermino!==undefined||p.valorTermino!==undefined)fail("Esta edição mantém frequência, calendário, tipo e término; para alterar esses campos use o app.");
+    var conf=rows("RecorrenciasConfig",10),idx=conf.findIndex(function(r){return String(r[0])===String(rec.idSerie);});
+    if(idx<0)fail("Série não encontrada.");
+    [[2,n.descricao],[3,n.valor],[5,n.categoria]].forEach(function(v){if(conf[idx][v[0]-1]!==v[1])add("RecorrenciasConfig",idx+2,v[0],conf[idx][v[0]-1],v[1]);});
+    estado.push(conf[idx]);var afetadas=[],preservadas=0;
+    rows("Lancamentos",18).forEach(function(r,i){
+      if(String(r[6])!==String(rec.idSerie))return;
+      var dt=isoData_(r[0]);
+      if(dt<hojeIso_()||norm(r[5])!=="PROJETADO"||r[11]||r[15]||r[8]!=="RECORRENCIA"){preservadas++;return;}
+      estado.push(r);afetadas.push({id:String(r[7]),data:dt,descricao:r[1],valor:r[2],categoria:r[4]});
+      [[2,n.descricao],[3,n.valor],[5,n.categoria]].forEach(function(v){if(r[v[0]-1]!==v[1])add("Lancamentos",i+2,v[0],r[v[0]-1],v[1]);});
+    });
+    if(!dados.length)fail("Nenhuma alteração.");
+    antes={recorrencia:rec,parcelas:afetadas};depois={descricao:n.descricao,valor:n.valor,categoria:n.categoria,parcelas_afetadas:afetadas.length,parcelas_preservadas:preservadas};efeito="Edita configuração e parcelas projetadas de hoje em diante sem ajuste manual ou vínculo. Preserva datas, tipo, frequência, histórico e parcelas ajustadas.";chave="rec:"+norm(rec.descricao);
+  }else if(a==="CRIAR_REGRA_BANCO"){
+    var conta=String(p.conta||"");if(["PF","PJ"].indexOf(conta)<0)fail("Conta PF ou PJ obrigatória.");
+    var padrao=txt(p.padraoBanco),desc=txt(p.descricao),categoria=cat(p.categoria),tipo=p.tipo;
+    if(norm(padrao).length<5||["Receita","Despesa"].indexOf(tipo)<0)fail("Padrão específico (mínimo 5 caracteres) e tipo obrigatórios.");
+    var regras=rows("RegrasConciliacao",9);
+    if(regras.some(function(r){return norm(r[1])===conta&&norm(r[2])===norm(padrao)&&norm(r[4])===norm(tipo);}))fail("Regra já existe; revise a regra atual.");
+    depois={conta:conta,padraoBanco:padrao,descricao:desc,categoria:categoria,tipo:tipo,automatico:"NAO",ativo:"SIM"};
+    estado=regras;chave="regra:"+conta+":"+norm(padrao)+":"+tipo;efeito="Cria apenas sugestão de classificação, nunca conciliação automática.";
+  }else if(a==="DESATIVAR_REGRA_BANCO"){
+    var rr=rows("RegrasConciliacao",9),ri=rr.findIndex(function(r){return String(r[0])===String(p.id);});
+    if(ri<0||["SIM","TRUE","1"].indexOf(norm(rr[ri][8]))<0)fail("Regra ativa não encontrada.");
+    var x=rr[ri];antes={id:x[0],conta:x[1],padraoBanco:x[2],descricao:x[3],tipo:x[4],categoria:x[5]};depois={ativo:"NAO"};estado=[x];add("RegrasConciliacao",ri+2,9,x[8],"NAO");chave="regra:"+x[1]+":"+norm(x[2])+":"+x[4];efeito="Desativa sugestão futura, sem modificar lançamentos existentes.";
+  }else fail("Ação inválida.");
+  // Sem fórmulas ou células já alteradas: falha fechada.
+  var porAba={};dados.forEach(function(x){(porAba[x.sheet]||(porAba[x.sheet]=[])).push(x);});
+  Object.keys(porAba).forEach(function(k){
+    var sh=ss.getSheetByName(k),ls=porAba[k];var first=Math.min.apply(null,ls.map(function(x){return x.row;})),last=Math.max.apply(null,ls.map(function(x){return x.row;})),min=Math.min.apply(null,ls.map(function(x){return x.col;})),max=Math.max.apply(null,ls.map(function(x){return x.col;}));
+    var fs=sh.getRange(first,min,last-first+1,max-min+1).getFormulas();
+    if(ls.some(function(x){return !!fs[x.row-first][x.col-min];}))fail("Há fórmula em célula afetada; revisão manual obrigatória.");
+  });
+  var previa={acao:a,antes:antes,depois:depois,efeito:efeito};
+  var args={pedido:pedido};
+  return {museGestaoVersao:2,funcao:"museAplicarComplementoV3",args:args,chave:chave,previa:previa,selo:museGestaoHashV2_([args,estado,dados,previa]) ,alteracoes:dados};
+}
+function museAplicarComplementoV3(args) {
+  var plano=musePlanoComplementoV3_(args.pedido,obterDadosIniciais({somenteConsultaMuse:true})),ss=SpreadsheetApp.getActiveSpreadsheet();
+  if(args.pedido.acao==="CRIAR_REGRA_BANCO"){
+    var d=plano.previa.depois;
+    salvarRegraAprendidaBancoV510_({conta:d.conta},{lembrar:true,padraoBanco:d.padraoBanco,descricao:d.descricao,categoria:d.categoria},d.tipo);
+  }else{
+    var grupos={};plano.alteracoes.forEach(function(x){var key=JSON.stringify([x.sheet,x.val]);(grupos[key]||(grupos[key]=[])).push(x);});
+    var aplicados=[];
+    function a1(x){var col=x.col,str="";while(col){col--;str=String.fromCharCode(65+col%26)+str;col=Math.floor(col/26);}return str+x.row;}
+    try{
+      Object.keys(grupos).forEach(function(k){var g=grupos[k],sh=ss.getSheetByName(g[0].sheet);aplicados=aplicados.concat(g);sh.getRangeList(g.map(a1)).setValue(g[0].val);});
+      SpreadsheetApp.flush();
+    }catch(e){
+      // Best-effort rollback; uncertain outcome remains blocked by the MCP ledger.
+      aplicados.forEach(function(x){try{ss.getSheetByName(x.sheet).getRange(x.row,x.col).setValue(x.old);}catch(ignored){}});
+      throw new Error("Falha ao atualizar; confira o aplicativo antes de repetir.");
+    }
+  }
+  registrarLog_("MUSE_"+args.pedido.acao,plano.chave,JSON.stringify(plano.previa.depois));
+  return "Operação confirmada: "+args.pedido.acao+".";
 }
