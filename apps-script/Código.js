@@ -3096,7 +3096,7 @@ function calibrarSaldoPluggyV513() {
   };
 }
 
-function importarTudoPluggyV513() {
+function importarTudoPluggyV513(opcoes) {
   var msgBanco = importarMovimentosBanco15Dias();
   // Primeiro corrige titulos previamente conciliados na data errada.
   var datas = corrigirDatasAntecipadasV517_();
@@ -3106,7 +3106,7 @@ function importarTudoPluggyV513() {
   var m = String(msgBanco || "").match(/(\d+)\s+novo/i);
   var novosBanco = m ? Number(m[1] || 0) : 0;
 
-  return {
+  var resultado = {
     novosBanco: novosBanco,
     novosCartao: Number(cartao.novos || 0),
     cartoes: Number(cartao.cartoes || 0),
@@ -3122,7 +3122,34 @@ function importarTudoPluggyV513() {
       Number(auto.pendentes || 0) + " pendente(s) para conferir." +
       ((auto.erros || []).length ? " ATENCAO: " + auto.erros.length + " erro(s) de conciliacao." : "")
   };
+
+  // Webhook: avisa somente sobre movimentos efetivamente novos, sob o lock
+  // do doPost. Chamadas do monitor e importações manuais ficam inalteradas.
+  if (opcoes && opcoes.origem === "WEBHOOK_PLUGGY") {
+    resultado.notificacao = { status: "sem_movimentos" };
+    var total = resultado.novosBanco + resultado.novosCartao;
+    if (total > 0) {
+      var partes = [];
+      if (resultado.novosBanco) partes.push(resultado.novosBanco + " bancário(s)");
+      if (resultado.novosCartao) partes.push(resultado.novosCartao + " cartão");
+      try {
+        var push = enviarPushOneSignalV511_(
+          "🏦 Fluxo atualizado",
+          partes.join(" • ") + " novo(s) movimento(s).",
+          { tipo: "NOVOS_MOVIMENTOS", origem: "WEBHOOK_PLUGGY",
+            quantidade: total, banco: resultado.novosBanco,
+            cartao: resultado.novosCartao }
+        );
+        resultado.notificacao = { status: push && push.enviado ? "enviada" : "falha" };
+      } catch (ePush) {
+        // Falha no push nunca transforma uma importação concluída em erro.
+        resultado.notificacao = { status: "falha" };
+      }
+    }
+  }
+  return resultado;
 }
+
 
 function parecePagamentoCartaoV513_(mov) {
   if (!mov || naturezaMovimentoBancoV59_(mov) !== "DEBIT") return false;
