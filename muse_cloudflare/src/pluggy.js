@@ -45,5 +45,5 @@ export async function importExisting(url,fetcher=fetch){
   const p=await response.json();
   if(!p||p.erro||!Number.isFinite(p.novosBanco)||!Number.isFinite(p.novosCartao))throw new Error("resposta");
   const errors=(p.errosCartao||[]).length+(p.errosConciliacao||[]).length;
-  return {novosBanco:p.novosBanco,novosCartao:p.novosCartao,conciliados:Number(p.conciliadosAutomaticamente||0),erros:errors,notificacao:["enviada","falha","sem_movimentos"].includes(p.notificacao?.status)?p.notificacao.status:"backend_sem_confirmacao"};
+  return {novosBanco:p.novosBanco,novosCartao:p.novosCartao,conciliados:Number(p.conciliadosAutomaticamente||0),erros:errors,modoConciliacao:p.modoConciliacao==="MANUAL"?"MANUAL":"nao_confirmado",notificacao:["enviada","falha","sem_movimentos"].includes(p.notificacao?.status)?p.notificacao.status:"backend_sem_confirmacao"};
 }
