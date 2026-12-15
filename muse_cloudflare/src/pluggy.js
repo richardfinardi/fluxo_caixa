@@ -40,10 +40,10 @@ export function parseEvent(raw,clientId){
 }
 export async function importExisting(url,fetcher=fetch){
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url))throw new Error("backend");
-  const response=await fetcher(url,{method:"POST",redirect:"follow",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({funcao:"importarTudoPluggyV513",retornarDados:false}),signal:AbortSignal.timeout(120000)});
+  const response=await fetcher(url,{method:"POST",redirect:"follow",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({funcao:"importarTudoPluggyV513",args:{origem:"WEBHOOK_PLUGGY"},retornarDados:false}),signal:AbortSignal.timeout(120000)});
   if(!response.ok)throw new Error("http");
   const p=await response.json();
   if(!p||p.erro||!Number.isFinite(p.novosBanco)||!Number.isFinite(p.novosCartao))throw new Error("resposta");
   const errors=(p.errosCartao||[]).length+(p.errosConciliacao||[]).length;
-  return {novosBanco:p.novosBanco,novosCartao:p.novosCartao,conciliados:Number(p.conciliadosAutomaticamente||0),erros:errors};
+  return {novosBanco:p.novosBanco,novosCartao:p.novosCartao,conciliados:Number(p.conciliadosAutomaticamente||0),erros:errors,notificacao:["enviada","falha","sem_movimentos"].includes(p.notificacao?.status)?p.notificacao.status:"backend_sem_confirmacao"};
 }
