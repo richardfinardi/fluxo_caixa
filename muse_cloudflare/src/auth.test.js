@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { timingSafeEqual } from "node:crypto";
+import { authorize } from "./auth.js";
+if (!crypto.subtle.timingSafeEqual) Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
+const token="a".repeat(64);
+const req=h=>new Request("https://example.invalid/mcp",{headers:h?{Authorization:h}:{}});
+test("token correto",async()=>assert.equal(await authorize(req("Bearer "+token),token),true));
+test("sem token ou token errado",async()=>{for(const h of [undefined,"Bearer "+"b".repeat(64),"Bearer "+token+"a","Basic "+token])assert.equal(await authorize(req(h),token),false);});
+test("sem segredo configurado",async()=>assert.equal(await authorize(req("Bearer "+token),undefined),false));
