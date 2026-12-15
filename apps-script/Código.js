@@ -87,6 +87,7 @@ function doPost(e) {
       BLOQUEIO_CALENDAR_EXTERNAMENTE_ = true;
     }
 
+    if (argumentos && argumentos.museRevisao) validarRevisaoMuseV1_(nomeFuncao, argumentos);
     var resultado;
     if (Array.isArray(argumentos)) resultado = this[nomeFuncao].apply(null, argumentos);
     else if (argumentos !== null && argumentos !== undefined) resultado = this[nomeFuncao](argumentos);
@@ -2276,7 +2277,7 @@ function testarPluggyDuasContas() {
   });
 }
 
-function importarMovimentosBanco15Dias() {
+function importarMovimentosBanco15Dias(detalhesNovos) {
   garantirEstruturaV58_();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName('MovimentosBanco');
@@ -2497,6 +2498,9 @@ function importarMovimentosBanco15Dias() {
       .setValues(novasLinhas);
   }
 
+  if (Array.isArray(detalhesNovos)) novasLinhas.forEach(function(r) {
+    detalhesNovos.push({conta:String(r[1]),data:isoData_(r[2]),descricao:String(r[3]),valor:Number(r[5]),origem:"Banco"});
+  });
   Logger.log('✅ IMPORTAÇÃO CONCLUÍDA');
   Logger.log('Novos movimentos: ' + novasLinhas.length);
   Logger.log('Movimentos existentes revisados: ' + atualizadosBanco);
@@ -2529,7 +2533,7 @@ function listarContasPluggyV513_(apiKey, itemId, tipo) {
   return JSON.parse(resp.getContentText() || "{}").results || [];
 }
 
-function upsertMovimentosCartaoV513_(linhas) {
+function upsertMovimentosCartaoV513_(linhas, detalhesNovos) {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("MovimentosCartao");
   var headers = ["IdPluggy", "Conta", "Cartao", "AccountId", "Data", "Descricao", "DescricaoOriginal", "Valor", "Tipo", "CategoriaPluggy", "StatusPluggy", "ParcelaAtual", "TotalParcelas", "ValorTotalParcelado", "DataImportacao"];
   garantirCabecalhos_(sh, headers);
@@ -2553,6 +2557,7 @@ function upsertMovimentosCartaoV513_(linhas) {
       mapa[id] = atuais.length;
       atuais.push(linha);
       novos++;
+      if (Array.isArray(detalhesNovos)) detalhesNovos.push({conta:String(linha[1]),data:isoData_(linha[4]),descricao:String(linha[5]),valor:Number(linha[7]),origem:"Cartão"});
     }
   });
 
@@ -2785,7 +2790,7 @@ function sincronizarProjecaoFaturaV513_(cartoes) {
 }
 
 
-function importarCartaoCreditoV513() {
+function importarCartaoCreditoV513(detalhesNovos) {
   garantirEstruturaV58_();
 
   var props = PropertiesService.getScriptProperties();
@@ -2886,8 +2891,9 @@ function importarCartaoCreditoV513() {
   });
 
   gravarCartoesV513_(cartoes);
-  var novos = upsertMovimentosCartaoV513_(movimentos);
-  var projecoes = sincronizarProjecaoFaturaV513_(cartoes);
+  var novos = upsertMovimentosCartaoV513_(movimentos, detalhesNovos);
+  // Importar extrato/cartão não autoriza criar, alterar ou excluir lançamentos.
+  var projecoes = [];
 
   registrarLog_(
     "CARTAO_IMPORTADO",
@@ -2901,7 +2907,7 @@ function importarCartaoCreditoV513() {
     erros: erros,
     projecoes: projecoes,
     mensagem: cartoes.length
-      ? ("Cartão atualizado: " + novos + " nova(s) transação(ões) • fatura projetada no fluxo.")
+      ? ("Cartão atualizado: " + novos + " nova(s) transação(ões) • fatura aguarda revisão manual.")
       : ("Nenhum cartão encontrado." + (erros.length ? " " + erros.join(" | ") : ""))
   };
 }
@@ -3097,16 +3103,18 @@ function calibrarSaldoPluggyV513() {
 }
 
 function importarTudoPluggyV513(opcoes) {
-  var msgBanco = importarMovimentosBanco15Dias();
-  // Primeiro corrige titulos previamente conciliados na data errada.
-  var datas = corrigirDatasAntecipadasV517_();
-  // Concilia apenas 1:1, com descricao forte, valor exato e correspondencia unica.
-  var auto = autoConciliarAntecipacoesV517_();
-  var cartao = importarCartaoCreditoV513();
+  var detalhesNovos = [];
+  var msgBanco = importarMovimentosBanco15Dias(detalhesNovos);
+  // Política do proprietário: importar dados brutos apenas, sem conciliação,
+  // correção de datas ou projeção de fatura automática em nenhum caminho Pluggy.
+  var datas = {corrigidos:0};
+  var auto = {conciliados:0,pendentes:lerMovimentosBancoV59_().length,erros:[]};
+  var cartao = importarCartaoCreditoV513(detalhesNovos);
   var m = String(msgBanco || "").match(/(\d+)\s+novo/i);
   var novosBanco = m ? Number(m[1] || 0) : 0;
 
   var resultado = {
+    modoConciliacao: "MANUAL",
     novosBanco: novosBanco,
     novosCartao: Number(cartao.novos || 0),
     cartoes: Number(cartao.cartoes || 0),
@@ -3117,8 +3125,7 @@ function importarTudoPluggyV513(opcoes) {
     errosConciliacao: auto.erros || [],
     mensagem: "Pluggy: " + novosBanco + " novo(s) banco, " +
       Number(cartao.novos || 0) + " cartao. " +
-      Number(auto.conciliados || 0) + " conciliado(s) automaticamente, " +
-      Number(datas.corrigidos || 0) + " data(s) corrigida(s), " +
+      "nenhuma conciliação automática, " +
       Number(auto.pendentes || 0) + " pendente(s) para conferir." +
       ((auto.erros || []).length ? " ATENCAO: " + auto.erros.length + " erro(s) de conciliacao." : "")
   };
@@ -3129,13 +3136,10 @@ function importarTudoPluggyV513(opcoes) {
     resultado.notificacao = { status: "sem_movimentos" };
     var total = resultado.novosBanco + resultado.novosCartao;
     if (total > 0) {
-      var partes = [];
-      if (resultado.novosBanco) partes.push(resultado.novosBanco + " bancário(s)");
-      if (resultado.novosCartao) partes.push(resultado.novosCartao + " cartão");
       try {
         var push = enviarPushOneSignalV511_(
-          "🏦 Fluxo atualizado",
-          partes.join(" • ") + " novo(s) movimento(s).",
+          "🏦 Movimentos para conferir",
+          resumoNovosPluggyManual_(detalhesNovos, total),
           { tipo: "NOVOS_MOVIMENTOS", origem: "WEBHOOK_PLUGGY",
             quantidade: total, banco: resultado.novosBanco,
             cartao: resultado.novosCartao }
@@ -3147,9 +3151,22 @@ function importarTudoPluggyV513(opcoes) {
       }
     }
   }
+  // Somente para o monitor interno: detalhes não são necessários na resposta pública.
+  if (opcoes && opcoes.origem === "MONITOR_PLUGGY") resultado.detalhesNovos = detalhesNovos;
   return resultado;
 }
 
+function resumoNovosPluggyManual_(detalhes, total) {
+  var itens = (detalhes || []).slice(0, 3).map(function(x) {
+    var d = String(x.descricao || "Sem descrição").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 55);
+    var v = Number(x.valor || 0);
+    return x.conta + " " + x.origem + " " + (v < 0 ? "-" : "+") + "R$ " +
+      Math.abs(v).toFixed(2).replace(".", ",") + " " + d + " (" + x.data + ")";
+  });
+  if (total > itens.length) itens.push("+" + (total-itens.length) + " movimento(s)");
+  itens.push("Aguardam revisão; nada conciliado.");
+  return itens.join("\n");
+}
 
 function parecePagamentoCartaoV513_(mov) {
   if (!mov || naturezaMovimentoBancoV59_(mov) !== "DEBIT") return false;
@@ -4847,7 +4864,7 @@ function monitorarPluggyAutomaticamenteV511() {
     var buscaPeriodica = podeConsultar && (!isFinite(ultimaBusca) || Date.now() - ultimaBusca >= 2 * 3600000);
 
     if (mudouSync || buscaPeriodica) {
-      var imp = importarTudoPluggyV513();
+      var imp = importarTudoPluggyV513({origem:"MONITOR_PLUGGY"});
       var novosBanco = Number(imp.novosBanco || 0);
       var novosCartao = Number(imp.novosCartao || 0);
       var novos = novosBanco + novosCartao;
@@ -4862,13 +4879,9 @@ function monitorarPluggyAutomaticamenteV511() {
       props.deleteProperty("MONITOR_PLUGGY_ULTIMO_ALERTA_ATRASO");
 
       if (novos > 0) {
-        var partes = [];
-        if (novosBanco) partes.push(novosBanco + " bancário(s)");
-        if (novosCartao) partes.push(novosCartao + " cartão");
-
         enviarPushOneSignalV511_(
-          "🏦 Fluxo atualizado",
-          partes.join(" • ") + " novo(s) movimento(s).",
+          "🏦 Movimentos para conferir",
+          resumoNovosPluggyManual_(imp.detalhesNovos, novos),
           {
             tipo: "NOVOS_MOVIMENTOS",
             quantidade: novos,
@@ -5010,6 +5023,8 @@ function obterConciliacaoBancoV59() {
 
   return {
     versao: "5.13.0",
+    modoConciliacao: "MANUAL",
+    museAprovacaoVersao: 1,
     statusPluggy: obterStatusPluggyV5103_(),
     saudeSaldo: obterSaudeSaldosV513_(),
     resumo: {
@@ -5381,4 +5396,43 @@ function gerarPdfRelatorioHoras(idRelatorio) {
     totalHoras: totalHoras,
     valorTotal: valorTotal
   };
+}
+
+
+/* Revalidação da prévia Muse dentro do lock já mantido por doPost.
+   Chamadas manuais da interface anterior continuam válidas. */
+function validarRevisaoMuseV1_(funcao, args) {
+  var permitido = ["conciliarMovimentoBancoV510","criarLancamentoBancoV510","confirmarTransferenciaBancoV510"];
+  if (permitido.indexOf(funcao) === -1) throw new Error("Operação Muse inválida.");
+  var rev = args.museRevisao;
+  if (!rev || !rev.movimento || String(rev.movimento.idPluggy) !== String(args.idPluggy)) throw new Error("Prévia inválida.");
+  function confereMovimento(esperado, id) {
+    var atual = encontrarMovimentoBancoLinhaV510_(id);
+    validarMovimentoNovoV510_(atual);
+    ["idPluggy","conta","data","descricao","statusBanco","statusConciliacao"].forEach(function(k) {
+      if (String(atual[k] || "") !== String(esperado[k] || "")) throw new Error("Movimento mudou; solicite nova aprovação.");
+    });
+    if (Math.round(Number(atual.valor)*100) !== Math.round(Number(esperado.valor)*100)) throw new Error("Valor bancário mudou; solicite nova aprovação.");
+    if (normalizarTextoConciliacao_(atual.statusBanco) === "PENDING") throw new Error("Movimento bancário ainda pendente.");
+    return atual;
+  }
+  var mov=confereMovimento(rev.movimento,args.idPluggy);
+  if (funcao === "confirmarTransferenciaBancoV510") {
+    if (!rev.par || String(rev.par.idPluggy)!==String(args.idPar)) throw new Error("Prévia da transferência inválida.");
+    confereMovimento(rev.par,args.idPar);
+  }
+  if (funcao === "conciliarMovimentoBancoV510") {
+    var alvo=obterLancamentosDisponiveisConciliacaoV601().filter(function(x){return String(x.id)===String(args.idLancamento);})[0];
+    if (!alvo || !rev.lancamento || String(rev.lancamento.id)!==String(args.idLancamento)) throw new Error("Lançamento indisponível; solicite nova aprovação.");
+    ["id","data","descricao","tipo","categoria","status"].forEach(function(k) {
+      if (String(alvo[k] || "")!==String(rev.lancamento[k] || "")) throw new Error("Lançamento mudou; solicite nova aprovação.");
+    });
+    if(Math.round(Number(alvo.valor)*100)!==Math.round(Number(rev.lancamento.valor)*100))throw new Error("Valor do lançamento mudou; solicite nova aprovação.");
+  }
+  if (funcao === "criarLancamentoBancoV510") {
+    var sh=SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Categorias");
+    var cats=sh && sh.getLastRow()>1 ? sh.getRange(2,1,sh.getLastRow()-1,1).getValues() : [];
+    if (!cats.some(function(x){return String(x[0]||"").trim()===args.categoria;})) throw new Error("Categoria mudou; solicite nova aprovação.");
+  }
+  args.lembrar=false;
 }
