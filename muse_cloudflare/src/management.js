@@ -35,7 +35,7 @@ export async function consultManagement(url,{secao,consulta="",limite=30,offset=
   const rows=src.filter(x=>(!conta||x.conta===conta)&&(!consulta||norm([x.nome,x.descricao,x.cliente,x.cartao,x.padraoBanco].join(" ")).includes(norm(consulta)))&&(!inicio||!x.data||x.data>=inicio)&&(!fim||!x.data||x.data<=fim));
   if(["CLIENTES","CATEGORIAS","CONDICOES","RECORRENCIAS"].includes(secao))rows.sort((a,b)=>String(a.nome||a.cliente||a.descricao).localeCompare(String(b.nome||b.cliente||b.descricao),"pt-BR"));
   const result={secao,total:rows.length,offset,proximo_offset:offset+limite<rows.length?offset+limite:null,registros:rows.slice(offset,offset+limite)};
-  if(secao==="CARTOES"){result.cartoes=d.cartoes;result.resumo=d.resumo;result.observacao="Histórico limitado aos 300 movimentos retornados pelo módulo de cartões.";}
+  if(secao==="CARTOES"){result.cartoes=d.cartoes;result.resumo=d.resumo;result.ciclosCompras=d.ciclosCompras||[];result.observacao="Compras até dia 10 inclusive projetadas para 21 do mesmo mês; desde dia 11, dia 21 do mês seguinte. Compras brutas por ciclo não são saldo a pagar; saldo retornado pela Pluggy não equivale à fatura fechada. Não grave previsões sem confirmar pagamentos e créditos. Histórico de movimentos limitado a 300 itens.";}
   if(secao==="BANCO"){result.total_banco=d.total;result.observacao=d.observacao;}
   return result;
 }
