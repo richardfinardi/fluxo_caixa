@@ -1,7 +1,7 @@
 // REDEPLOY V5.14.0 - token clasp renovado 2026-09-30
 // DEPLOY V5.14.0 - 2026-09-30
 // V5.15.0 - conciliação bancária N:N
-var VERSAO_SISTEMA = "6.0.7";
+var VERSAO_SISTEMA = "6.0.9";
 var ESTRUTURA_CACHE_EXECUCAO_ = false;
 var COL_LANC_ID = 8;
 var COL_LANC_ORIGEM = 9;
@@ -3015,6 +3015,7 @@ function obterCartaoCreditoV513() {
     cartoes: cartoes,
     movimentos: movimentos.slice(0, 300),
     ciclosCompras: ciclosCompras,
+    faturasProjetadas: previsoesFaturaAbertasV609_(),
     resumo: {
       faturaAtual: Number(cartoes.reduce(function(s, x) { return s + Math.max(0, Number(x.saldoFatura || 0)); }, 0).toFixed(2)),
       limiteDisponivel: Number(cartoes.reduce(function(s, x) { return s + Math.max(0, Number(x.limiteDisponivel || 0)); }, 0).toFixed(2)),
@@ -3214,6 +3215,11 @@ function registrarPagamentoCartaoV513(dados) {
   var mov = encontrarMovimentoBancoLinhaV510_(dados.idPluggy);
   validarMovimentoNovoV510_(mov);
 
+  var abertas = previsoesFaturaAbertasV609_();
+  if (abertas.length) {
+    if (!dados.idLancamento) throw new Error("Selecione explicitamente a fatura/ciclo correspondente antes de conciliar o pagamento.");
+    return conciliarGrupoBancoV515({banco:[{idPluggy:mov.idPluggy}],fluxo:[{idLancamento:dados.idLancamento}],observacao:"Pagamento de fatura confirmado"});
+  }
   return criarLancamentoBancoV510({
     idPluggy: mov.idPluggy,
     descricao: "PAGAMENTO CARTÃO",
@@ -3821,6 +3827,27 @@ function conciliarGrupoBancoV515(dados) {
     });
   });
 
+  // Pagamento de fatura não é rateio de despesa: preserva o saldo a vencer.
+  var faturas = lancamentos.filter(function(x){return ehPrevisaoFaturaV609_(x.linha);});
+  var saldoFaturaRestante = 0, faturaParcial = null;
+  if (faturas.length) {
+    if (movimentos.length !== 1 || lancamentos.length !== 1 || !parecePagamentoCartaoV513_(movimentos[0].mov))
+      throw new Error("Selecione um pagamento de cartão e uma única previsão da fatura correta.");
+    var alvo = faturas[0];
+    validarFaturaSelecionadaV609_(alvo.linha, movimentos[0].mov);
+    var calc = calcularBaixaFaturaV609_(alvo.valor,movimentos[0].valor);
+    saldoFaturaRestante = calc.restante;
+    if (saldoFaturaRestante > 0) {
+      faturaParcial = {original:alvo.linha.slice(), alvo:alvo, restante:saldoFaturaRestante, pago:calc.pago};
+      // O lançamento consolidado será somente o valor efetivamente pago.
+      alvo.valor = calc.pago;
+      alvo.linha[2] = calc.pago;
+      alvo.linha[12] = calc.pago;
+      alvo.linha[9] = String(alvo.linha[9]) + "|PAGO|" + movimentos[0].mov.idPluggy;
+    }
+  } else if (movimentos.some(function(x){return parecePagamentoCartaoV513_(x.mov);}) && previsoesFaturaAbertasV609_().length) {
+    throw new Error("Pagamento de cartão deve ser conciliado com uma previsão de fatura existente.");
+  }
   var totalBanco = movimentos.reduce(function(s, x) { return s + x.valor; }, 0);
   var totalFluxo = lancamentos.reduce(function(s, x) { return s + x.valor; }, 0);
   totalBanco = Number(totalBanco.toFixed(2));
@@ -3890,6 +3917,18 @@ function conciliarGrupoBancoV515(dados) {
       " | R$ " + complementar.valor.toFixed(2);
   }
 
+  if (faturaParcial) {
+    // Mantém o mesmo ciclo aberto com novo ID; a parcela paga guarda sua
+    // data original e seu próprio vínculo bancário, sem duplicar a saída.
+    var restante = faturaParcial.original.slice();
+    restante[2] = faturaParcial.restante;
+    restante[7] = gerarIdNumerico_();
+    restante[12] = faturaParcial.restante;
+    restante[13] = ""; restante[14] = ""; restante[15] = ""; restante[16] = "";
+    shLanc.appendRow(restante);
+    observacao += " | Fatura parcial: pago R$ " + faturaParcial.pago.toFixed(2) +
+      "; saldo R$ " + faturaParcial.restante.toFixed(2);
+  }
   shConc.appendRow([
     idConciliacao,
     agora,
@@ -3964,7 +4003,8 @@ function conciliarGrupoBancoV515(dados) {
   return "Conciliação " + idConciliacao + " concluída: " +
     movimentos.length + " banco ↔ " + lancamentos.length + " fluxo." +
     (complementar ? " Complemento de R$ " + complementar.valor.toFixed(2) + " criado e conciliado." : "") +
-    (ajusteGrupo ? " Diferença de R$ " + diferenca.toFixed(2) + " rateada; total realizado R$ " + totalBanco.toFixed(2) + "." : "");
+    (ajusteGrupo ? " Diferença de R$ " + diferenca.toFixed(2) + " rateada; total realizado R$ " + totalBanco.toFixed(2) + "." : "") +
+    (faturaParcial ? " Saldo da fatura mantido em R$ " + saldoFaturaRestante.toFixed(2) + "." : "");
 }
 
 function conciliarMovimentoBancoV510(dados) {
@@ -4012,6 +4052,9 @@ function criarLancamentoBancoV510(dados) {
   var mov = encontrarMovimentoBancoLinhaV510_(dados.idPluggy);
   validarMovimentoNovoV510_(mov);
 
+  if (parecePagamentoCartaoV513_(mov) && previsoesFaturaAbertasV609_().length) {
+    throw new Error("Há previsão de fatura em aberto. Selecione o ciclo e concilie o pagamento em vez de criar outra despesa.");
+  }
   var descricao = String(dados.descricao || "").trim();
   var categoria = String(dados.categoria || "").trim();
   if (!descricao) throw new Error("Informe a descrição do lançamento.");
@@ -5471,7 +5514,7 @@ function museConsultaGestaoV2_(opcoes) {
   }
   if (sec === "CARTOES") {
     var c = obterCartaoCreditoV513();
-    return {museGestaoVersao:2,cartoes:c.cartoes.map(function(x){return {conta:x.conta,accountId:x.accountId,nome:x.nome,saldoFatura:x.saldoFatura,limiteDisponivel:x.limiteDisponivel,limiteTotal:x.limiteTotal,vencimento:x.vencimento,fechamento:x.fechamento,atualizadoEm:x.atualizadoEm};}),resumo:c.resumo,movimentos:c.movimentos,ciclosCompras:c.ciclosCompras};
+    return {museGestaoVersao:2,cartoes:c.cartoes.map(function(x){return {conta:x.conta,accountId:x.accountId,nome:x.nome,saldoFatura:x.saldoFatura,limiteDisponivel:x.limiteDisponivel,limiteTotal:x.limiteTotal,vencimento:x.vencimento,fechamento:x.fechamento,atualizadoEm:x.atualizadoEm};}),resumo:c.resumo,movimentos:c.movimentos,ciclosCompras:c.ciclosCompras,faturasProjetadas:c.faturasProjetadas};
   }
   if (sec === "PREVISOES_CARTAO") return {museGestaoVersao:2,registros:obterPrevisoesCartaoV604()};
   if (sec === "HORAS") return {museGestaoVersao:2,registros:obterRelatoriosHoras().relatorios};
@@ -5611,6 +5654,12 @@ function musePlanoGestaoV2_(pedido) {
       if(abertas.length)err("Há previsões de fatura; selecione a correspondente antes de criar outra.");
       fn="criarLancamentoBancoV510";args={idPluggy:ms[0].idPluggy,descricao:"PAGAMENTO CARTÃO",categoria:cat("CARTÃO"),lembrar:false};
       antes={movimentos:ms};depois={novoLancamento:{descricao:args.descricao,categoria:args.categoria,valor:totalB/100,tipo:"Despesa",data:ms[0].data,status:"Consolidado"}};estado={movimentos:ms,abertas:abertas};efeito="Registra somente o pagamento já efetivado da fatura; não paga o banco.";
+    }else if(a==="PAGAMENTO_FATURA"){
+      var shF=ss.getSheetByName("Lancamentos"), rowF=shF.getRange(encontrarLinhaPorId_(shF,ls[0].id,COL_LANC_ID),1,1,18).getValues()[0];
+      validarFaturaSelecionadaV609_(rowF,ms[0]);
+      var baixa=calcularBaixaFaturaV609_(ls[0].valor,totalB/100);
+      fn="conciliarGrupoBancoV515";args={banco:[{idPluggy:ms[0].idPluggy}],fluxo:[{idLancamento:ls[0].id}],observacao:"Pagamento de fatura confirmado via Muse"};
+      antes={movimento:ms[0],fatura:ls[0]};depois={dataPagamento:ms[0].data,vencimentoOriginal:ls[0].data,valorPago:baixa.pago,saldoRestante:baixa.restante,statusFatura:baixa.restante>0?"Parcial":"Quitada"};estado={antes:antes,linha:rowF};efeito="Registra somente o pagamento já efetivado; mantém a previsão residual no mesmo vencimento.";
     }else{
       var totalL=ls.reduce(function(sum,l){return sum+Math.round(Number(l.valor)*100);},0),dif=totalB-totalL;
       if(dif!==0&&p.ratearDiferenca!==true)err("Valores divergem; solicite confirmação do usuário para rateio e prepare novamente com ratearDiferenca=true.");
@@ -5730,7 +5779,7 @@ function museAplicarComplementoV3(args) {
 }
 
 /* Ciclos de compras: dia 10 inclusive; dia 11 pertence ao próximo mês.
-   Dia 21 é a data de projeção interna, não o vencimento contratual.
+   Dia 20 é o vencimento e a data de projeção do caixa.
    Não confundir compras do ciclo com saldo a pagar; pagamentos antecipados
    e créditos devem ser alocados à fatura correta antes de gravar previsão. */
 function vencimentoCompraCartaoV608_(data) {
@@ -5739,7 +5788,7 @@ function vencimentoCompraCartaoV608_(data) {
   var ano=Number(m[1]),mes=Number(m[2]),dia=Number(m[3]);
   if(mes<1||mes>12||dia<1||dia>new Date(Date.UTC(ano,mes,0)).getUTCDate())return null;
   if(dia>=11){mes++;if(mes===13){mes=1;ano++;}}
-  return String(ano).padStart(4,"0")+"-"+String(mes).padStart(2,"0")+"-21";
+  return String(ano).padStart(4,"0")+"-"+String(mes).padStart(2,"0")+"-20";
 }
 function ciclosComprasCartaoV608_(movimentos) {
   var grupos={},vistos={};
@@ -5756,4 +5805,33 @@ function ciclosComprasCartaoV608_(movimentos) {
     if(status==="PENDING")g.pendentes+=cents;
   });
   return Object.keys(grupos).map(function(key){var g=grupos[key];return {accountId:g.accountId,conta:g.conta,cartao:g.cartao,projecao:g.projecao,comprasBrutas:g.centavos/100,comprasPendentes:g.pendentes/100,quantidade:g.quantidade,observacao:"Compras brutas importadas; não representam saldo a pagar. Créditos, pagamentos, estornos e parcelas futuras exigem revisão separada."};}).sort(function(a,b){return a.projecao.localeCompare(b.projecao)||a.accountId.localeCompare(b.accountId);});
+}
+
+/* V6.0.9: a data da compra define o ciclo; o pagamento depende do ciclo
+   selecionado e confirmado, não da data em que o dinheiro saiu. */
+function ehPrevisaoFaturaV609_(r) {
+  var st=normalizarTextoConciliacao_(r[5]);
+  return (st==="PROJETADO"||st==="EM ABERTO") &&
+    (String(r[8])==="CARTAO_PLUGGY"||normalizarTextoConciliacao_(r[1]).indexOf("FATURA CARTAO")===0);
+}
+function previsoesFaturaAbertasV609_() {
+  var sh=SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Lancamentos");
+  if(!sh||sh.getLastRow()<2)return [];
+  return sh.getRange(2,1,sh.getLastRow()-1,18).getValues().filter(ehPrevisaoFaturaV609_).map(function(r){
+    return {id:String(r[7]),accountId:String(r[9]||"").split("|")[1]||"",descricao:String(r[1]),vencimento:isoData_(r[0]),saldo:Number(r[2]),status:String(r[5])};
+  });
+}
+function validarFaturaSelecionadaV609_(r,m) {
+  if(!ehPrevisaoFaturaV609_(r)||r[15]||normalizarTextoConciliacao_(r[3])!=="DESPESA")throw new Error("Fatura não está aberta ou já está vinculada.");
+  var key=String(r[9]||"").split("|"), cards=lerCartoesV513_();
+  if(key[0]!=="CARTAO"||!key[1]||key.length!==3)throw new Error("Fatura sem identificação inequívoca do cartão e do ciclo.");
+  if(!cards.some(function(x){return x.accountId===key[1]&&String(x.conta).toUpperCase()===String(m.conta).toUpperCase();}))throw new Error("Cartão e conta do pagamento incompatíveis.");
+  var venc=isoData_(r[0]);
+  if(venc!==key[2]||!/^\d{4}-\d{2}-(20|21)$/.test(venc))throw new Error("Ciclo de fatura inválido.");
+  if(previsoesFaturaAbertasV609_().filter(function(x){return x.accountId===key[1]&&x.vencimento.substring(0,7)===venc.substring(0,7);}).length!==1)throw new Error("Previsão do ciclo duplicada; revise antes de conciliar.");
+}
+function calcularBaixaFaturaV609_(previsto,pago) {
+  var p=Math.round(Number(previsto)*100),v=Math.round(Number(pago)*100);
+  if(!Number.isSafeInteger(p)||!Number.isSafeInteger(v)||p<=0||v<=0||v>p)throw new Error("Pagamento inválido ou acima da previsão; revise o saldo do ciclo antes de conciliar.");
+  return {pago:v/100,restante:(p-v)/100};
 }
