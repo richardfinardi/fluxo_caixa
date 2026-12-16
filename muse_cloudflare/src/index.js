@@ -15,7 +15,7 @@ const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:true};
 const answer=data=>({content:[{type:"text",text:JSON.stringify({ambiente:"REAL",...data})}]});
 const failure=()=>({isError:true,content:[{type:"text",text:"Não foi possível consultar o financeiro. Verifique os filtros ou tente novamente."}]});
 function createServer(){
-  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.6.0"});
+  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.6.1"});
   const run=fn=>async args=>{try{return answer(fn(await snapshot(backendUrl),args));}catch{return failure();}};
   server.registerTool("consultar_saldo",{description:"Consulta o saldo real consolidado do fluxo e projeta receitas e despesas até uma data (padrão: 90 dias). Não é o saldo bancário.",inputSchema:z.object({ate:z.string().optional()}),annotations},run(balance));
   server.registerTool("consultar_lancamentos",{description:"Consulta lançamentos reais por período AAAA-MM-DD, tipo, descrição e pendências. Padrão: início do mês até 30 dias à frente.",inputSchema:z.object({inicio:z.string().optional(),fim:z.string().optional(),tipo:z.enum(["Receita","Despesa"]).optional(),descricao:z.string().max(160).optional(),somente_pendentes:z.boolean().optional(),limite:z.number().int().min(1).max(100).optional()}),annotations},run(search));
@@ -39,7 +39,7 @@ function createServer(){
       return {content:[{type:"text",text:JSON.stringify({nome:d.nome,totalHoras:d.totalHoras,valorTotal:d.valorTotal,entrega:"Recurso PDF privado. Entregue como anexo apenas se seu cliente suportar."})},{type:"resource",resource:{uri:"muse://relatorios/horas/"+encodeURIComponent(String(args.id))+"/"+encodeURIComponent(d.nome),mimeType:"application/pdf",blob:d.base64}}]};
     }catch(e){return {isError:true,...answer({erro:e.message})};}
   });
-  if(env.MUSE_LEDGER && env.MUSE_ENABLE_WRITES==="true"){
+  if(false){ // Write tools intentionally unavailable pending independent approval.
     const send=action=>async input=>{
       try{
         const stub=env.MUSE_LEDGER.get(env.MUSE_LEDGER.idFromName("fluxo-caixa-rf-v1"));
@@ -63,7 +63,7 @@ export default {
   async fetch(request,env,ctx){
     const path=new URL(request.url).pathname;
     const configured=typeof env.MUSE_TOKEN==="string"&&/^[a-fA-F0-9]{64}$/.test(env.MUSE_TOKEN);
-    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:configured&&!!env.MUSE_LEDGER&&env.MUSE_ENABLE_WRITES==="true",versao:"0.6.0",webhook_pluggy:!!env.PLUGGY_LEDGER&&pluggyReady(env)?"configurado":"pendente",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
+    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:false,versao:"0.6.1",webhook_pluggy:!!env.PLUGGY_LEDGER&&pluggyReady(env)?"configurado":"pendente",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
     if(path==="/pluggy/status"){
       if(request.method!=="GET")return new Response("Method not allowed",{status:405});
       if(!await authorize(request,env.MUSE_TOKEN))return new Response("Unauthorized",{status:401});
