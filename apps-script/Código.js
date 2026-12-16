@@ -2986,6 +2986,8 @@ function obterCartaoCreditoV513() {
   var movimentos = lerMovimentosCartaoV513_();
   var mapaCartao = mapaConciliacaoCartaoV604_();
   movimentos.forEach(function(m) { m.conciliacao = mapaCartao[m.idPluggy] || null; m.podeConciliar = compraConciliavelCartaoV604_(m) && !m.conciliacao; });
+  var ciclosCompras = ciclosComprasCartaoV608_(movimentos);
+  movimentos.forEach(function(m) { m.vencimentoProjetado = m.tipo === "DEBIT" && m.valor > 0 ? vencimentoCompraCartaoV608_(m.data) : null; });
   var hoje = hojeIso_();
   var d30 = new Date();
   d30.setDate(d30.getDate() - 30);
@@ -3012,6 +3014,7 @@ function obterCartaoCreditoV513() {
     versao: VERSAO_SISTEMA,
     cartoes: cartoes,
     movimentos: movimentos.slice(0, 300),
+    ciclosCompras: ciclosCompras,
     resumo: {
       faturaAtual: Number(cartoes.reduce(function(s, x) { return s + Math.max(0, Number(x.saldoFatura || 0)); }, 0).toFixed(2)),
       limiteDisponivel: Number(cartoes.reduce(function(s, x) { return s + Math.max(0, Number(x.limiteDisponivel || 0)); }, 0).toFixed(2)),
@@ -5468,7 +5471,7 @@ function museConsultaGestaoV2_(opcoes) {
   }
   if (sec === "CARTOES") {
     var c = obterCartaoCreditoV513();
-    return {museGestaoVersao:2,cartoes:c.cartoes.map(function(x){return {conta:x.conta,accountId:x.accountId,nome:x.nome,saldoFatura:x.saldoFatura,limiteDisponivel:x.limiteDisponivel,limiteTotal:x.limiteTotal,vencimento:x.vencimento,fechamento:x.fechamento,atualizadoEm:x.atualizadoEm};}),resumo:c.resumo,movimentos:c.movimentos};
+    return {museGestaoVersao:2,cartoes:c.cartoes.map(function(x){return {conta:x.conta,accountId:x.accountId,nome:x.nome,saldoFatura:x.saldoFatura,limiteDisponivel:x.limiteDisponivel,limiteTotal:x.limiteTotal,vencimento:x.vencimento,fechamento:x.fechamento,atualizadoEm:x.atualizadoEm};}),resumo:c.resumo,movimentos:c.movimentos,ciclosCompras:c.ciclosCompras};
   }
   if (sec === "PREVISOES_CARTAO") return {museGestaoVersao:2,registros:obterPrevisoesCartaoV604()};
   if (sec === "HORAS") return {museGestaoVersao:2,registros:obterRelatoriosHoras().relatorios};
@@ -5724,4 +5727,33 @@ function museAplicarComplementoV3(args) {
   }
   registrarLog_("MUSE_"+args.pedido.acao,plano.chave,JSON.stringify(plano.previa.depois));
   return "Operação confirmada: "+args.pedido.acao+".";
+}
+
+/* Ciclos de compras: dia 10 inclusive; dia 11 pertence ao próximo mês.
+   Dia 21 é a data de projeção interna, não o vencimento contratual.
+   Não confundir compras do ciclo com saldo a pagar; pagamentos antecipados
+   e créditos devem ser alocados à fatura correta antes de gravar previsão. */
+function vencimentoCompraCartaoV608_(data) {
+  var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(data||""));
+  if(!m)return null;
+  var ano=Number(m[1]),mes=Number(m[2]),dia=Number(m[3]);
+  if(mes<1||mes>12||dia<1||dia>new Date(Date.UTC(ano,mes,0)).getUTCDate())return null;
+  if(dia>=11){mes++;if(mes===13){mes=1;ano++;}}
+  return String(ano).padStart(4,"0")+"-"+String(mes).padStart(2,"0")+"-21";
+}
+function ciclosComprasCartaoV608_(movimentos) {
+  var grupos={},vistos={};
+  (movimentos||[]).forEach(function(m){
+    if(!m.idPluggy||vistos[m.idPluggy]||!m.accountId||normalizarTextoConciliacao_(m.tipo)!=="DEBIT"||!(Number(m.valor)>0))return;
+    vistos[m.idPluggy]=true;
+    var status=normalizarTextoConciliacao_(m.statusPluggy);
+    if(/CANCEL|FAIL|REJECT|DECLIN|VOID/.test(status))return;
+    var data=vencimentoCompraCartaoV608_(m.data);if(!data)return;
+    var key=JSON.stringify([m.accountId,data]);
+    var g=grupos[key]||(grupos[key]={accountId:m.accountId,conta:m.conta,cartao:m.cartao,projecao:data,centavos:0,pendentes:0,quantidade:0});
+    var cents=Math.round(Number(m.valor)*100);
+    g.centavos+=cents;g.quantidade++;
+    if(status==="PENDING")g.pendentes+=cents;
+  });
+  return Object.keys(grupos).map(function(key){var g=grupos[key];return {accountId:g.accountId,conta:g.conta,cartao:g.cartao,projecao:g.projecao,comprasBrutas:g.centavos/100,comprasPendentes:g.pendentes/100,quantidade:g.quantidade,observacao:"Compras brutas importadas; não representam saldo a pagar. Créditos, pagamentos, estornos e parcelas futuras exigem revisão separada."};}).sort(function(a,b){return a.projecao.localeCompare(b.projecao)||a.accountId.localeCompare(b.accountId);});
 }
