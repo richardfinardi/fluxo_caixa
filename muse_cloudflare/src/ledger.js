@@ -20,6 +20,9 @@ export class MuseLedger extends DurableObject {
   }
   async fetch(request){
     if(request.method!=="POST")return reply({erro:"Método inválido."},405);
+    // Fail closed until independent owner approval and backend idempotency are implemented.
+    return reply({erro:"Gravações MCP bloqueadas nesta versão de segurança."},403);
+    /* Existing implementation retained for future audited activation. */
     try{
       const body=await request.json();
       if(body.action==="prepare")return await this.prepare(body.input);
