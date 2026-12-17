@@ -4,7 +4,7 @@ import { snapshot,categories,today } from "./flow.js";
 import { validate,fingerprint,normalize,submit,decision } from "./write.js";
 import { prepareReconciliation, executeReconciliation } from "./reconcile.js";
 import { prepareManagement, executeManagement } from "./management.js";
-import { approvalReady, validId, verifyApprovalSecret } from "./approval.js";
+import { approvalReady, validId, verifyApprovalSecret, validateChatApproval } from "./approval.js";
 const DAY=86400000;
 const reply=(data,status=200)=>Response.json(data,{status});
 export class MuseLedger extends DurableObject {
@@ -32,12 +32,22 @@ export class MuseLedger extends DurableObject {
         const res=await this.prepareReconciliation(input);
         const data=await res.json();
         if(!res.ok)return reply(data,res.status);
-        return reply({...data,mensagem:"Apresente a prévia. A aprovação deve ser feita pelo proprietário na página privada, não por ferramenta MCP."});
+        return reply({...data,mensagem:"Apresente a prévia completa. Aguarde nova mensagem de aprovação do proprietário e a autorização nativa do Muse antes de chamar confirmar_conciliacao."});
       }
+      if(action==="reconcile_chat_confirm")return await this.chatConfirm(input);
       if(action==="human_review")return await this.humanReview(input);
       if(action==="human_approve")return await this.humanApprove(input);
-      return reply({erro:"Operação bloqueada. Nenhuma confirmação via MCP é permitida."},403);
+      return reply({erro:"Operação fora do escopo de conciliação individual."},403);
     }catch{return reply({erro:"Operação indisponível. Não repita uma confirmação de resultado incerto."},500);}
+  }
+  async chatConfirm(input){
+    const id=input?.id_confirmacao;
+    const row=validId(id)?this.sql.exec("SELECT * FROM reconciliation_drafts WHERE id=?",id).toArray()[0]:null;
+    const checked=validateChatApproval(input,row);
+    if(!checked.ok)return reply({erro:checked.erro},checked.status);
+    // Muse must obtain actual user permission; the server cannot independently
+    // verify a chat message or client UI approval from these tool parameters.
+    return this.confirmReconciliation(input);
   }
   async humanReview(input){
     const id=input?.id;
