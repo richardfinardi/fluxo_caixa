@@ -8,14 +8,14 @@ import { ready as pluggyReady, verify as verifyPluggy, parseEvent as parsePluggy
 import { authorize } from "./auth.js";
 import { backendUrl } from "./backend.generated.js";
 import { snapshot, balance, search, categories } from "./flow.js";
-import { pending, listPending } from "./reconcile.js";
+import { pending, listPending, diagnoseReconciliation } from "./reconcile.js";
 import { consultManagement, indicators, forecast, hoursPdf } from "./management.js";
 
 const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:true};
 const answer=data=>({content:[{type:"text",text:JSON.stringify({ambiente:"REAL",...data})}]});
 const failure=()=>({isError:true,content:[{type:"text",text:"Não foi possível consultar o financeiro. Verifique os filtros ou tente novamente."}]});
 function createServer(){
-  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.6.1"});
+  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.6.2"});
   const run=fn=>async args=>{try{return answer(fn(await snapshot(backendUrl),args));}catch{return failure();}};
   server.registerTool("consultar_saldo",{description:"Consulta o saldo real consolidado do fluxo e projeta receitas e despesas até uma data (padrão: 90 dias). Não é o saldo bancário.",inputSchema:z.object({ate:z.string().optional()}),annotations},run(balance));
   server.registerTool("consultar_lancamentos",{description:"Consulta lançamentos reais por período AAAA-MM-DD, tipo, descrição e pendências. Padrão: início do mês até 30 dias à frente.",inputSchema:z.object({inicio:z.string().optional(),fim:z.string().optional(),tipo:z.enum(["Receita","Despesa"]).optional(),descricao:z.string().max(160).optional(),somente_pendentes:z.boolean().optional(),limite:z.number().int().min(1).max(100).optional()}),annotations},run(search));
@@ -30,6 +30,7 @@ function createServer(){
     }catch{return {isError:true,...answer({erro:"Diagnóstico indisponível."})};}
   });
   server.registerTool("consultar_pendencias_conciliacao",{description:"Lista movimentos bancários importados e ainda não conciliados, com sugestões do aplicativo. Somente leitura. Nunca execute sugestões automaticamente.",inputSchema:z.object({limite:z.number().int().min(1).max(50).optional(),conta:z.enum(["PF","PJ"]).optional(),descricao:z.string().max(160).optional()}),annotations},async args=>{try{return answer(listPending(await pending(backendUrl),args));}catch(e){return {isError:true,...answer({erro:e.message})};}});
+  server.registerTool("diagnosticar_conciliacao",{description:"Simula exclusivamente em leitura uma conciliação individual (CONCILIAR), criação de lançamento a partir de movimento bancário (CRIAR) ou transferência PF/PJ (TRANSFERENCIA). Consulte as pendências e categorias antes de preencher os IDs e a categoria. Informa a prévia ou motivo específico da falha. Não grava, não cria autorização, não gera ID de confirmação e não pode executar a conciliação.",inputSchema:z.object({acao:z.enum(["CONCILIAR","CRIAR","TRANSFERENCIA"]),id_movimento:z.string(),id_par:z.string().optional(),id_lancamento:z.string().optional(),descricao:z.string().optional(),categoria:z.string().optional()}),annotations},async args=>{try{return answer(await diagnoseReconciliation(backendUrl,args));}catch(e){return {isError:true,...answer({gravado:false,erro:e.message})};}});
   server.registerTool("consultar_gestao",{description:"Consultas do aplicativo: BANCO (saldo PF/PJ), CARTOES (faturas, limites, compras), PREVISOES_CARTAO (despesas conciliáveis), HORAS (relatórios), CLIENTES, CATEGORIAS, CONDICOES, RECORRENCIAS, REGRAS_BANCO e LANCAMENTOS_CONCILIAVEIS. Resultados paginados; cadastros em ordem alfabética. Não força sincronização nem autoriza gravações.",inputSchema:z.object({secao:z.enum(["BANCO","CARTOES","PREVISOES_CARTAO","HORAS","CLIENTES","CATEGORIAS","CONDICOES","RECORRENCIAS","REGRAS_BANCO","LANCAMENTOS_CONCILIAVEIS"]),consulta:z.string().max(160).optional(),conta:z.enum(["PF","PJ"]).optional(),inicio:z.string().optional(),fim:z.string().optional(),limite:z.number().int().min(1).max(50).optional(),offset:z.number().int().min(0).optional()}),annotations},async args=>{try{return answer(await consultManagement(backendUrl,args));}catch(e){return {isError:true,...answer({erro:e.message})};}});
   server.registerTool("consultar_indicadores",{description:"Calcula totais de receita, despesa, resultado, agrupamentos por categoria e mês no período. Use REALIZADO para caixa consolidado, PENDENTE para previsões, TODOS para ambos; pode filtrar categoria. Não inclui despesas pagas no cartão para não duplicar o caixa.",inputSchema:z.object({inicio:z.string().optional(),fim:z.string().optional(),situacao:z.enum(["TODOS","REALIZADO","PENDENTE"]).optional(),categoria:z.string().optional()}),annotations},run(indicators));
   server.registerTool("projetar_caixa",{description:"Projeção diária do fluxo, com vencidos, menor saldo, primeiro dia negativo e necessidade de caixa. Opcionalmente simula receitas/despesas hipotéticas sem gravar. Não constitui saldo bancário; vencidos são projetados para hoje por hipótese.",inputSchema:z.object({dias:z.number().int().min(1).max(180).optional(),cenarios:z.array(z.object({data:z.string(),tipo:z.enum(["Receita","Despesa"]),valor:z.number().positive()})).max(20).optional()}),annotations},run(forecast));
@@ -63,7 +64,7 @@ export default {
   async fetch(request,env,ctx){
     const path=new URL(request.url).pathname;
     const configured=typeof env.MUSE_TOKEN==="string"&&/^[a-fA-F0-9]{64}$/.test(env.MUSE_TOKEN);
-    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:false,versao:"0.6.1",webhook_pluggy:!!env.PLUGGY_LEDGER&&pluggyReady(env)?"configurado":"pendente",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
+    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:false,versao:"0.6.2",webhook_pluggy:!!env.PLUGGY_LEDGER&&pluggyReady(env)?"configurado":"pendente",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
     if(path==="/pluggy/status"){
       if(request.method!=="GET")return new Response("Method not allowed",{status:405});
       if(!await authorize(request,env.MUSE_TOKEN))return new Response("Unauthorized",{status:401});
