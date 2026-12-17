@@ -9,10 +9,16 @@ const invalidStatus=x=>/pending|processing|scheduled|cancel|failed|reject|penden
 export async function callBackend(url,funcao,args,fetcher=fetch){
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url))throw Error("Backend inválido.");
   if(!["obterConciliacaoBancoV59","obterLancamentosDisponiveisConciliacaoV601","conciliarMovimentoBancoV510","criarLancamentoBancoV510","confirmarTransferenciaBancoV510"].includes(funcao))throw Error("Operação não permitida.");
-  const response=await fetcher(url,{method:"POST",redirect:"follow",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({funcao,args,retornarDados:false}),signal:AbortSignal.timeout(120000)});
-  if(!response.ok)throw Error("Backend indisponível.");
-  const data=await response.json();
-  if(data?.erro)throw Error("Backend recusou a operação. Confira os dados.");
+  let response;
+  try{response=await fetcher(url,{method:"POST",redirect:"follow",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({funcao,args,retornarDados:false}),signal:AbortSignal.timeout(120000)});}catch(e){throw Error(`Backend: ${funcao}: ${["TimeoutError","AbortError"].includes(e?.name)?"tempo limite excedido":"falha de conexão"}.`);}
+  if(!response.ok)throw Error(`Backend: ${funcao}: HTTP ${response.status}.`);
+  let data;try{data=await response.json();}catch{throw Error(`Backend: ${funcao}: resposta não é JSON.`);}
+  if(data?.erro){
+    const raw=String(data.erro);
+    const known=[[/função não permitida|função não encontrada/i,"função ausente ou não permitida na versão publicada"],[/categoria/i,"categoria inválida ou ausente"],[/prévia|aprovação/i,"prévia inválida ou desatualizada"],[/movimento|conciliad/i,"movimento indisponível ou já tratado"],[/fatura|ciclo/i,"revisão de fatura/ciclo necessária"],[/lock|tempo|timeout/i,"tempo limite ou bloqueio temporário"]];
+    const reason=known.find(([re])=>re.test(raw))?.[1]||"erro interno do Apps Script (consulte o registro de execução)";
+    throw Error(`Backend: ${funcao}: ${reason}.`);
+  }
   return data;
 }
 export async function pending(url,fetcher=fetch){
@@ -68,4 +74,10 @@ export async function executeReconciliation(url,draft,fetcher=fetch){
   const result=await callBackend(url,draft.funcao,draft.args,fetcher);
   if(typeof result!=="string"||!/(conciliad|conciliação|transferência interna.*confirmada)/i.test(result))throw Error("Resultado incerto; verifique o fluxo.");
   return result;
+}
+
+// Pure read-only simulation: no draft, no confirmation ID and no financial write.
+export async function diagnoseReconciliation(url,input,fetcher=fetch){
+  const draft=await prepareReconciliation(url,input,fetcher);
+  return {simulacao:true,gravado:false,confirmavel:false,previa:draft.preview,mensagem:"Simulação de leitura. Não autoriza nem executa a conciliação."};
 }
