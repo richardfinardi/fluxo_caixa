@@ -4,6 +4,7 @@ import { snapshot,categories,today } from "./flow.js";
 import { validate,fingerprint,normalize,submit,decision } from "./write.js";
 import { prepareReconciliation, executeReconciliation } from "./reconcile.js";
 import { prepareManagement, executeManagement } from "./management.js";
+import { approvalReady, validId, verifyApprovalSecret } from "./approval.js";
 const DAY=86400000;
 const reply=(data,status=200)=>Response.json(data,{status});
 export class MuseLedger extends DurableObject {
@@ -17,23 +18,63 @@ export class MuseLedger extends DurableObject {
     this.sql.exec("CREATE INDEX IF NOT EXISTS reconciliation_movement ON reconciliation_drafts(movement,created)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS management_drafts (id TEXT PRIMARY KEY, target TEXT NOT NULL, payload TEXT NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL, result TEXT)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS management_target ON management_drafts(target,created)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS approval_reviews (id TEXT PRIMARY KEY, nonce TEXT NOT NULL, expires INTEGER NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS approval_attempts (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL)");
   }
   async fetch(request){
     if(request.method!=="POST")return reply({erro:"Método inválido."},405);
-    // Fail closed until independent owner approval and backend idempotency are implemented.
-    return reply({erro:"Gravações MCP bloqueadas nesta versão de segurança."},403);
-    /* Existing implementation retained for future audited activation. */
+    // Only individual reconciliation is eligible, and only via separate owner approval.
+    if(!approvalReady(this.env))return reply({erro:"Aprovação humana ainda não configurada; nenhuma gravação liberada."},403);
     try{
-      const body=await request.json();
-      if(body.action==="prepare")return await this.prepare(body.input);
-      if(body.action==="confirm")return await this.confirm(body.input);
-      if(body.action==="reconcile_prepare")return await this.prepareReconciliation(body.input);
-      if(body.action==="reconcile_confirm")return await this.confirmReconciliation(body.input);
-      if(body.action==="management_prepare")return await this.prepareManagement(body.input);
-      if(body.action==="management_confirm")return await this.confirmManagement(body.input);
-      return reply({erro:"Operação inválida."},400);
-    }catch{return reply({erro:"Não foi possível completar a operação. Consulte o fluxo antes de repetir."},500);}
+      const {action,input}=await request.json();
+      if(action==="reconcile_prepare"){
+        if(!["CRIAR","CONCILIAR"].includes(input?.acao))return reply({erro:"Somente conciliação individual habilitada nesta etapa."},400);
+        const res=await this.prepareReconciliation(input);
+        const data=await res.json();
+        if(!res.ok)return reply(data,res.status);
+        return reply({...data,mensagem:"Apresente a prévia. A aprovação deve ser feita pelo proprietário na página privada, não por ferramenta MCP."});
+      }
+      if(action==="human_review")return await this.humanReview(input);
+      if(action==="human_approve")return await this.humanApprove(input);
+      return reply({erro:"Operação bloqueada. Nenhuma confirmação via MCP é permitida."},403);
+    }catch{return reply({erro:"Operação indisponível. Não repita uma confirmação de resultado incerto."},500);}
   }
+  async humanReview(input){
+    const id=input?.id;
+    if(!validId(id))return reply({erro:"Prévia inválida."},400);
+    const now=Date.now();
+    const allowed=this.storage.transactionSync(()=>{
+      const row=this.sql.exec("SELECT * FROM reconciliation_drafts WHERE id=?",id).toArray()[0];
+      if(decision(row,now)!=="ready")return false;
+      const p=this.sql.exec("SELECT * FROM approval_attempts WHERE id=?",id).toArray()[0];
+      if(p&&p.expires>now&&p.attempts>=5)return false;
+      if(!p||p.expires<=now)this.sql.exec("INSERT OR REPLACE INTO approval_attempts VALUES (?,1,?)",id,now+900000);
+      else this.sql.exec("UPDATE approval_attempts SET attempts=attempts+1 WHERE id=?",id);
+      return true;
+    });
+    if(!allowed||!await verifyApprovalSecret(input.senha,this.env))return reply({erro:"Senha inválida, limite atingido ou prévia expirada."},403);
+    return this.storage.transactionSync(()=>{
+      const row=this.sql.exec("SELECT * FROM reconciliation_drafts WHERE id=?",id).toArray()[0];
+      if(decision(row)!=="ready")return reply({erro:"Prévia expirada."},409);
+      const nonce=crypto.randomUUID()+crypto.randomUUID();
+      this.sql.exec("INSERT OR REPLACE INTO approval_reviews VALUES (?,?,?)",id,nonce,Math.min(row.created+900000,Date.now()+300000));
+      return reply({previa:JSON.parse(row.payload).preview,nonce});
+    });
+  }
+  async humanApprove(input){
+    const id=input?.id,nonce=input?.nonce;
+    if(!validId(id)||typeof nonce!=="string"||nonce.length!==72)return reply({erro:"Aprovação inválida."},400);
+    const approved=this.storage.transactionSync(()=>{
+      const rev=this.sql.exec("SELECT * FROM approval_reviews WHERE id=?",id).toArray()[0];
+      const row=this.sql.exec("SELECT * FROM reconciliation_drafts WHERE id=?",id).toArray()[0];
+      if(!rev||rev.nonce!==nonce||rev.expires<=Date.now()||decision(row)!=="ready")return false;
+      this.sql.exec("DELETE FROM approval_reviews WHERE id=?",id);
+      return true;
+    });
+    if(!approved)return reply({erro:"Aprovação inválida, já utilizada ou expirada."},409);
+    return await this.confirmReconciliation({id_confirmacao:id,confirmado_pelo_usuario:true});
+  }
+
   async prepare(input){
     let item;
     try{item=validate(input);}catch(e){return reply({erro:e.message},400);}
