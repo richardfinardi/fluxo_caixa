@@ -4,7 +4,7 @@ import { snapshot,categories,today } from "./flow.js";
 import { validate,fingerprint,normalize,submit,decision } from "./write.js";
 import { prepareReconciliation, executeReconciliation } from "./reconcile.js";
 import { prepareManagement, executeManagement } from "./management.js";
-import { approvalReady, validId, verifyApprovalSecret } from "./approval.js";
+import { approvalReady, validId, verifyApprovalSecret, validateChatApproval } from "./approval.js";
 const DAY=86400000;
 const reply=(data,status=200)=>Response.json(data,{status});
 export class MuseLedger extends DurableObject {
@@ -41,14 +41,12 @@ export class MuseLedger extends DurableObject {
     }catch{return reply({erro:"Operação indisponível. Não repita uma confirmação de resultado incerto."},500);}
   }
   async chatConfirm(input){
-    if(input?.confirmado_pelo_usuario!==true||!validId(input.id_confirmacao)||typeof input.resumo_confirmado!=="string")return reply({erro:"Confirmação explícita, identificador e resumo da prévia obrigatórios."},400);
-    const row=this.sql.exec("SELECT * FROM reconciliation_drafts WHERE id=?",input.id_confirmacao).toArray()[0];
-    if(!row)return reply({erro:"Prévia inexistente."},404);
-    const draft=JSON.parse(row.payload);
-    if(!["CRIAR","CONCILIAR"].includes(draft.preview?.acao)||!["criarLancamentoBancoV510","conciliarMovimentoBancoV510"].includes(draft.funcao))return reply({erro:"Operação não permitida por este canal."},403);
-    if(input.resumo_confirmado!==JSON.stringify(draft.preview))return reply({erro:"Resumo diferente da prévia original. Apresente novamente e solicite outra aprovação."},409);
-    // The authenticated Muse client is responsible for obtaining the user's actual
-    // approval before invoking this write. A boolean alone is not independent proof.
+    const id=input?.id_confirmacao;
+    const row=validId(id)?this.sql.exec("SELECT * FROM reconciliation_drafts WHERE id=?",id).toArray()[0]:null;
+    const checked=validateChatApproval(input,row);
+    if(!checked.ok)return reply({erro:checked.erro},checked.status);
+    // Muse must obtain actual user permission; the server cannot independently
+    // verify a chat message or client UI approval from these tool parameters.
     return this.confirmReconciliation(input);
   }
   async humanReview(input){
