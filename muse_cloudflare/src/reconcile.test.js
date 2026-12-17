@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pending,listPending,prepareReconciliation,executeReconciliation } from "./reconcile.js";
+import { pending,listPending,prepareReconciliation,executeReconciliation,diagnoseReconciliation,callBackend } from "./reconcile.js";
 const url="https://script.google.com/macros/s/test/exec";
 const mov={idPluggy:"mov-1",conta:"PF",data:"2026-12-15",descricao:"Teste fictício",valor:-120,statusBanco:"POSTED",statusConciliacao:"NOVO",sugestao:{tipo:"MATCH"}};
 const alvo={id:"123",data:"2026-12-18",descricao:"Conta teste",valor:100,tipo:"Despesa",categoria:"EMPRESA",status:"Projetado"};
@@ -41,3 +41,17 @@ test("transferência não pode virar despesa; prévia mostra as duas pontas",asy
   await executeReconciliation(url,draft,mock({rows}));
 });
 test("lista apenas pendências filtradas",()=>assert.equal(listPending([mov],{conta:"PJ"}).total,0));
+
+test("simulação de nova despesa não grava nem cria ID de confirmação",async()=>{
+  const calls=[];const d=await diagnoseReconciliation(url,{acao:"CRIAR",id_movimento:"mov-1",descricao:"Mercado fictício",categoria:"EMPRESA"},mock({calls}));
+  assert.deepEqual(calls.map(x=>x.funcao),["obterConciliacaoBancoV59","obterDadosIniciais"]);
+  assert.equal(d.gravado,false);assert.equal(d.confirmavel,false);assert.equal(d.id_confirmacao,undefined);
+  assert.equal(d.previa.novo_lancamento.valor,120);
+});
+test("diagnóstico diferencia rejeição, HTTP, formato e conexão sem expor detalhes privados",async()=>{
+  const call=fetcher=>callBackend(url,"obterConciliacaoBancoV59",undefined,fetcher);
+  await assert.rejects(()=>call(async()=>Response.json({erro:"Error: Função não permitida: segredo"})),/função ausente ou não permitida/);
+  await assert.rejects(()=>call(async()=>new Response("",{status:503})),/HTTP 503/);
+  await assert.rejects(()=>call(async()=>new Response("<html>erro</html>")),/não é JSON/);
+  await assert.rejects(()=>call(async()=>{throw Error("segredo")}),/falha de conexão/);
+});
