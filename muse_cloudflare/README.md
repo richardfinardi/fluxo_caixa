@@ -1,6 +1,6 @@
 # Fluxo de Caixa RF / Muse - Cloudflare Workers Free
 
-Versão 0.6.1: ferramentas MCP de consulta com autenticação Bearer. Ferramentas de gravação desativadas no código, independentemente das variáveis de ambiente. Nenhum token no repositório. A compatibilidade do Bearer com o Muse ainda requer homologação; OAuth 2.1/PKCE não está implementado.
+Versão 0.6.2: ferramentas MCP de consulta com autenticação Bearer. Ferramentas de gravação desativadas no código, independentemente das variáveis de ambiente. Nenhum token no repositório. A compatibilidade do Bearer com o Muse ainda requer homologação; OAuth 2.1/PKCE não está implementado.
 
 ## Configuração obrigatória
 Worker fluxo-caixa-muse > Settings > Variables and secrets > Add > Secret.
@@ -14,7 +14,11 @@ Branch integracao-muse-mcp, root directory /muse_cloudflare, build npm install, 
 - O backend existente obterDadosIniciais pode realizar as sincronizações normais do aplicativo. O código legado doPost não valida identidade no método examinado; o token protege este Worker, não resolve a segurança do endpoint antigo. Revisar a proteção do backend separadamente.
 - A reserva persistente no Durable Object bloqueia reenvio pelo mesmo ID e operações de conteúdo igual durante 24 horas; operações com resultado incerto permanecem bloqueadas até revisão. A idempotência não é transacional com o Apps Script legado. Não apague nem recrie a classe/namespace MuseLedger. Nenhum segredo ou dado financeiro real é usado no CI.
 
-## Gravações bloqueadas (0.6.1)
+## Diagnóstico de conciliação (0.6.2)
+- `diagnosticar_conciliacao` usa somente consultas e exibe a prévia ou a classe de erro. Não persiste rascunho, não gera confirmação e não pode executar gravações. A categoria é obrigatória para simular CRIAR.
+- O diagnóstico distingue falha de conexão, timeout, HTTP, JSON e erros conhecidos do Apps Script. Detalhes internos desconhecidos permanecem protegidos.
+
+## Gravações bloqueadas (0.6.2)
 - Não habilitar gravações por configuração nem publicar versões antigas para contornar o bloqueio.
 - Antes de reativar: aprovação humana autenticada fora das ferramentas MCP, vinculada ao conteúdo exato e com validade limitada; idempotência persistente no backend sob lock, incluindo recuperação de resultado incerto; testes com backend simulado.
 - `/health` deve informar `gravacoes:false`. Nenhum lançamento real deve ser criado para testar.
