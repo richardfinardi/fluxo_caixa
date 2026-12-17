@@ -32,12 +32,24 @@ export class MuseLedger extends DurableObject {
         const res=await this.prepareReconciliation(input);
         const data=await res.json();
         if(!res.ok)return reply(data,res.status);
-        return reply({...data,mensagem:"Apresente a prévia. A aprovação deve ser feita pelo proprietário na página privada, não por ferramenta MCP."});
+        return reply({...data,mensagem:"Apresente a prévia completa. Aguarde nova mensagem de aprovação do proprietário e a autorização nativa do Muse antes de chamar confirmar_conciliacao."});
       }
+      if(action==="reconcile_chat_confirm")return await this.chatConfirm(input);
       if(action==="human_review")return await this.humanReview(input);
       if(action==="human_approve")return await this.humanApprove(input);
-      return reply({erro:"Operação bloqueada. Nenhuma confirmação via MCP é permitida."},403);
+      return reply({erro:"Operação fora do escopo de conciliação individual."},403);
     }catch{return reply({erro:"Operação indisponível. Não repita uma confirmação de resultado incerto."},500);}
+  }
+  async chatConfirm(input){
+    if(input?.confirmado_pelo_usuario!==true||!validId(input.id_confirmacao)||typeof input.resumo_confirmado!=="string")return reply({erro:"Confirmação explícita, identificador e resumo da prévia obrigatórios."},400);
+    const row=this.sql.exec("SELECT * FROM reconciliation_drafts WHERE id=?",input.id_confirmacao).toArray()[0];
+    if(!row)return reply({erro:"Prévia inexistente."},404);
+    const draft=JSON.parse(row.payload);
+    if(!["CRIAR","CONCILIAR"].includes(draft.preview?.acao)||!["criarLancamentoBancoV510","conciliarMovimentoBancoV510"].includes(draft.funcao))return reply({erro:"Operação não permitida por este canal."},403);
+    if(input.resumo_confirmado!==JSON.stringify(draft.preview))return reply({erro:"Resumo diferente da prévia original. Apresente novamente e solicite outra aprovação."},409);
+    // The authenticated Muse client is responsible for obtaining the user's actual
+    // approval before invoking this write. A boolean alone is not independent proof.
+    return this.confirmReconciliation(input);
   }
   async humanReview(input){
     const id=input?.id;
