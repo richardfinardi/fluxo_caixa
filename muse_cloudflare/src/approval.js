@@ -19,3 +19,14 @@ export const confirmForm=(id,nonce,preview)=>approvalPage("Conferir e aprovar",`
 export function approvalOrigin(request){
   return request.headers.get("Origin")===new URL(request.url).origin&&String(request.headers.get("Content-Type")||"").split(";")[0]==="application/x-www-form-urlencoded";
 }
+
+// Checks scope and exact approved preview; the client must enforce the actual human permission.
+export function validateChatApproval(input,row){
+  if(input?.confirmado_pelo_usuario!==true||!validId(input.id_confirmacao)||typeof input.resumo_confirmado!=="string")return {erro:"Confirmação explícita, identificador e resumo da prévia obrigatórios.",status:400};
+  if(!row||row.id!==input.id_confirmacao)return {erro:"Prévia inexistente.",status:404};
+  const draft=JSON.parse(row.payload);
+  const actions={CRIAR:"criarLancamentoBancoV510",CONCILIAR:"conciliarMovimentoBancoV510"};
+  if(!Object.hasOwn(actions,draft.preview?.acao)||actions[draft.preview.acao]!==draft.funcao)return {erro:"Operação não permitida por este canal.",status:403};
+  if(input.resumo_confirmado!==JSON.stringify(draft.preview))return {erro:"Resumo diferente da prévia original. Apresente novamente e solicite outra aprovação.",status:409};
+  return {ok:true};
+}
