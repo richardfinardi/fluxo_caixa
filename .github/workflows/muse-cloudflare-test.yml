@@ -1,7 +1,7 @@
 name: Muse Cloudflare - build
 on:
   push:
-    branches: [integracao-muse-mcp]
+    branches: [integracao-muse-mcp, muse-aprovacao-segura]
     paths:
       - 'muse_cloudflare/**'
       - '.github/workflows/muse-cloudflare-test.yml'
