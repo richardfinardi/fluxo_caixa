@@ -16,7 +16,7 @@ const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:true};
 const answer=data=>({content:[{type:"text",text:JSON.stringify({ambiente:"REAL",...data})}]});
 const failure=()=>({isError:true,content:[{type:"text",text:"Não foi possível consultar o financeiro. Verifique os filtros ou tente novamente."}]});
 function createServer(){
-  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.6.3-rc.1"});
+  const server=new McpServer({name:"Fluxo de Caixa RF",version:"0.6.4"});
   const run=fn=>async args=>{try{return answer(fn(await snapshot(backendUrl),args));}catch{return failure();}};
   server.registerTool("consultar_saldo",{description:"Consulta o saldo real consolidado do fluxo e projeta receitas e despesas até uma data (padrão: 90 dias). Não é o saldo bancário.",inputSchema:z.object({ate:z.string().optional()}),annotations},run(balance));
   server.registerTool("consultar_lancamentos",{description:"Consulta lançamentos reais por período AAAA-MM-DD, tipo, descrição e pendências. Padrão: início do mês até 30 dias à frente.",inputSchema:z.object({inicio:z.string().optional(),fim:z.string().optional(),tipo:z.enum(["Receita","Despesa"]).optional(),descricao:z.string().max(160).optional(),somente_pendentes:z.boolean().optional(),limite:z.number().int().min(1).max(100).optional()}),annotations},run(search));
@@ -41,17 +41,22 @@ function createServer(){
       return {content:[{type:"text",text:JSON.stringify({nome:d.nome,totalHoras:d.totalHoras,valorTotal:d.valorTotal,entrega:"Recurso PDF privado. Entregue como anexo apenas se seu cliente suportar."})},{type:"resource",resource:{uri:"muse://relatorios/horas/"+encodeURIComponent(String(args.id))+"/"+encodeURIComponent(d.nome),mimeType:"application/pdf",blob:d.base64}}]};
     }catch(e){return {isError:true,...answer({erro:e.message})};}
   });
-  server.registerTool("preparar_conciliacao",{description:"Prepara exclusivamente conciliação individual de movimento bancário (CRIAR ou CONCILIAR). Não grava. Retorna prévia e link privado de aprovação humana. Mostre a prévia e o link ao proprietário. Nunca acesse a página, peça a senha ou tente confirmar pelo usuário.",inputSchema:z.object({acao:z.enum(["CRIAR","CONCILIAR"]),id_movimento:z.string(),id_lancamento:z.string().optional(),descricao:z.string().optional(),categoria:z.string().optional()}),annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}},async input=>{
-    if(!approvalReady(env))return {isError:true,...answer({erro:"Aprovação humana ainda não configurada.",gravado:false})};
+  const reconciliarChat=action=>async input=>{
+    if(!approvalReady(env))return {isError:true,...answer({erro:"Gravações desativadas.",gravado:false})};
     try{
       const stub=env.MUSE_LEDGER.get(env.MUSE_LEDGER.idFromName("fluxo-caixa-rf-v1"));
-      const res=await stub.fetch("https://ledger.internal/reconcile_prepare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"reconcile_prepare",input})});
+      const res=await stub.fetch("https://ledger.internal/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,input})});
       const d=await res.json();
-      if(!res.ok||d.erro||!validId(d.id_confirmacao))return {isError:true,...answer({erro:d.erro||"Prévia indisponível.",gravado:false})};
-      const {id_confirmacao,...result}=d;
-      return answer({...result,url_aprovacao:"https://fluxo-caixa-muse.auvriun-monitor.workers.dev/aprovar/"+id_confirmacao});
-    }catch{return {isError:true,...answer({erro:"Não foi possível preparar a conciliação.",gravado:false})};}
-  });
+      if(!res.ok||d.erro)return {isError:true,...answer({erro:d.erro||"Operação indisponível."})};
+      if(action==="reconcile_prepare"){
+        if(!validId(d.id_confirmacao))return {isError:true,...answer({erro:"Prévia indisponível."})};
+        return answer({...d,resumo_confirmado:JSON.stringify(d.previa)});
+      }
+      return answer(d);
+    }catch{return {isError:true,...answer({erro:"Resultado não confirmado. Consulte as pendências antes de repetir."})};}
+  };
+  server.registerTool("preparar_conciliacao",{description:"Prepara conciliação individual de movimento bancário (CRIAR ou CONCILIAR), sem gravar lançamento financeiro. Mostre a prévia integral e aguarde nova mensagem de aprovação explícita. Retorna ID e resumo exato da prévia.",inputSchema:z.object({acao:z.enum(["CRIAR","CONCILIAR"]),id_movimento:z.string(),id_lancamento:z.string().optional(),descricao:z.string().optional(),categoria:z.string().optional()}),annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}},reconciliarChat("reconcile_prepare"));
+  server.registerTool("confirmar_conciliacao",{description:"Grava exclusivamente a conciliação individual preparada e aprovada pelo usuário. Escrita sensível: requer aprovação individual no Muse a cada execução, além de nova mensagem explícita aprovando a prévia. Envie o id_confirmacao e resumo_confirmado exatos retornados por preparar_conciliacao. Nunca execute por conta própria, por evento, sincronização ou regra aprendida. Não transfere dinheiro. Não repita operação incerta.",inputSchema:z.object({id_confirmacao:z.string(),resumo_confirmado:z.string().max(20000),confirmado_pelo_usuario:z.literal(true)}),annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:false}},reconciliarChat("reconcile_chat_confirm"));
   if(false){ // Write tools intentionally unavailable pending independent approval.
     const send=action=>async input=>{
       try{
@@ -76,7 +81,7 @@ export default {
   async fetch(request,env,ctx){
     const path=new URL(request.url).pathname;
     const configured=typeof env.MUSE_TOKEN==="string"&&/^[a-fA-F0-9]{64}$/.test(env.MUSE_TOKEN);
-    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:approvalReady(env),modo_gravacao:approvalReady(env)?"aprovacao_humana_individual":"bloqueado",versao:"0.6.3-rc.1",webhook_pluggy:!!env.PLUGGY_LEDGER&&pluggyReady(env)?"configurado":"pendente",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
+    if(path==="/health"&&request.method==="GET")return Response.json({status:"ok",ambiente:"real",gravacoes:approvalReady(env),modo_gravacao:approvalReady(env)?"aprovacao_individual_muse":"bloqueado",versao:"0.6.4",webhook_pluggy:!!env.PLUGGY_LEDGER&&pluggyReady(env)?"configurado":"pendente",autenticacao:configured?"configurada":"pendente"},{headers:{"Cache-Control":"no-store"}});
     if(path.startsWith("/aprovar/")){
       const id=path.slice("/aprovar/".length);
       if(!validId(id)||!approvalReady(env))return approvalPage("Aprovação indisponível","<p>Função não habilitada ou endereço inválido.</p>",404);
